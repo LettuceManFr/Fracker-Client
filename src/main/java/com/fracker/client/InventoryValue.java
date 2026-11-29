@@ -43,7 +43,7 @@ public final class InventoryValue {
         }
         while (valueKey.consumeClick()) report(mc);
 
-        Screen s = mc.screen;
+        Screen s = mc.gui.screen();
         if (s instanceof AbstractContainerScreen<?>) {
             if (s != lastScreen) {
                 lastScreen = s;
