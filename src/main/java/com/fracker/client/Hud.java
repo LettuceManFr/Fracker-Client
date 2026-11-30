@@ -41,9 +41,10 @@ public final class Hud {
 
     static class HudFile { Map<String, El> elements = new LinkedHashMap<>(); }
 
-    static final String[] IDS = {"fps", "cps", "ping", "coords", "armor", "effects", "keys", "minimap", "waypoints"};
+    static final String[] IDS = {"fps", "cps", "ping", "coords", "armor", "effects", "keys", "minimap", "waypoints",
+            "speed", "clock", "memory", "combo"};
     static final String[] NAMES = {"FPS", "CPS", "Ping", "Coordinates", "Armor + durability", "Potion effects",
-            "Keystrokes", "Minimap", "Waypoints"};
+            "Keystrokes", "Minimap", "Waypoints", "Speed", "Clock", "Memory", "Combo counter"};
     static final int[] PALETTE = {0xF2F2F5, 0x8875F5, 0x4CC38A, 0xD0646E, 0xE8C15A, 0x4DA6FF, 0xFF9F43, 0xF368E0};
     private static final int N = 44; // minimap cells per side
 
@@ -53,10 +54,32 @@ public final class Hud {
     private static final ArrayDeque<Long> rmb = new ArrayDeque<>();
     private static boolean lPrev, rPrev;
 
+    // combo counter (hits in a row) and speed (blocks per second)
+    static int combo, bestCombo;
+    static long comboAt;
+    private static double lastX, lastZ, speed;
+    private static boolean haveLast;
+
     private static final int[] mm = new int[N * N];
     private static int mmCx, mmCz, mmBpc = 2, mmTicks;
 
     private Hud() {}
+
+    /** Counts your own hits: each hit within 2.5 seconds of the last one adds to the combo. */
+    static void initCombo() {
+        net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (Settings.d.comboCounter && player == mc.player
+                    && entity instanceof net.minecraft.world.entity.LivingEntity) {
+                long now = System.currentTimeMillis();
+                if (now - comboAt > 2500) combo = 0;
+                combo++;
+                comboAt = now;
+                if (combo > bestCombo) bestCombo = combo;
+            }
+            return net.minecraft.world.InteractionResult.PASS;
+        });
+    }
 
     private static Path path() {
         return FabricLoader.getInstance().getConfigDir().resolve("fracker").resolve("hud.json");
@@ -132,7 +155,19 @@ public final class Hud {
     // ------------------------------------------------------------ per-tick work (minimap sampling)
 
     static void tick(Minecraft mc) {
-        if (mc.player == null || mc.level == null) return;
+        if (mc.player == null || mc.level == null) {
+            haveLast = false;
+            return;
+        }
+        double px = mc.player.getX();
+        double pz = mc.player.getZ();
+        if (haveLast) {
+            double sp = Math.sqrt((px - lastX) * (px - lastX) + (pz - lastZ) * (pz - lastZ)) * 20.0;
+            speed += (sp - speed) * 0.3;
+        }
+        lastX = px;
+        lastZ = pz;
+        haveLast = true;
         El m = els.get("minimap");
         if (m == null || !m.enabled) return;
         if (++mmTicks < 10) return;
@@ -188,7 +223,13 @@ public final class Hud {
         g.pose().pushMatrix();
         g.pose().translate((float) el.x, (float) el.y);
         g.pose().scale(el.scale, el.scale);
-        int[] size = content(g, mc, id, el, editing);
+        Ui.hudScale = el.scale;
+        int[] size;
+        try {
+            size = content(g, mc, id, el, editing);
+        } finally {
+            Ui.hudScale = 1f;
+        }
         g.pose().popMatrix();
         el.w = size[0];
         el.h = size[1];
@@ -204,6 +245,10 @@ public final class Hud {
             case "keys" -> { el.x = 6; el.y = Math.max(0, sh - 76); }
             case "minimap" -> { el.x = Math.max(0, sw - 98); el.y = 6; }
             case "waypoints" -> { el.x = Math.max(0, sw - 150); el.y = 114; }
+            case "speed" -> { el.x = 6; el.y = 70; }
+            case "clock" -> { el.x = Math.max(0, sw - 50); el.y = Math.max(0, sh - 20); }
+            case "memory" -> { el.x = Math.max(0, sw - 110); el.y = Math.max(0, sh - 20); }
+            case "combo" -> { el.x = Math.max(0, sw / 2 - 30); el.y = Math.max(0, sh / 2 + 24); }
             default -> { el.x = Math.max(0, sw - 120); el.y = 150; }
         }
         el.placed = true;
@@ -231,7 +276,7 @@ public final class Hud {
         for (String s : lines) w = Math.max(w, font.width(s));
         w += 8;
         int h = lines.size() * 10 + 4;
-        Ui.rrect(g, 0, 0, w, h, 4, Ui.argb(0x000000, el.opacity * 0.45f));
+        Ui.panel(g, 0, 0, w, h, 4.5f, Ui.argb(0x15161B, el.opacity * 0.62f), Ui.argb(0xFFFFFF, el.opacity * 0.06f), 0.5f);
         for (int i = 0; i < lines.size(); i++) {
             g.text(font, lines.get(i), 4, 3 + i * 10, Ui.argb(el.color, Math.max(0.25f, el.opacity)), false);
         }
@@ -295,6 +340,21 @@ public final class Hud {
                 if (l.isEmpty() && editing) l.add("Potion effects");
                 return textBox(g, font, el, l);
             }
+            case "speed":
+                return textBox(g, font, el, List.of(String.format(java.util.Locale.US, "Speed: %.1f b/s", live ? speed : 0.0)));
+            case "clock":
+                return textBox(g, font, el, List.of(java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))));
+            case "memory": {
+                Runtime rt = Runtime.getRuntime();
+                long used = (rt.totalMemory() - rt.freeMemory()) / 1048576L;
+                long max = rt.maxMemory() / 1048576L;
+                return textBox(g, font, el, List.of("Mem: " + used + "/" + max + " MB"));
+            }
+            case "combo": {
+                boolean active = System.currentTimeMillis() - comboAt < 2500;
+                int shown = active ? combo : 0;
+                return textBox(g, font, el, List.of("Combo: " + shown + "  (best " + bestCombo + ")"));
+            }
             case "waypoints": {
                 List<String> l = live ? Waypoints.nearestLines(mc, 5) : new ArrayList<>();
                 if (l.isEmpty() && editing) l.add("Waypoints");
@@ -328,7 +388,7 @@ public final class Hud {
         int cell = 2;
         int size = N * cell;
         int total = size + 4;
-        Ui.rrect(g, 0, 0, total, total + 12, 5, Ui.argb(0x000000, el.opacity * 0.55f));
+        Ui.panel(g, 0, 0, total, total + 12, 6, Ui.argb(0x15161B, el.opacity * 0.75f), Ui.argb(0xFFFFFF, el.opacity * 0.08f), 0.5f);
         int ox = 2;
         int oy = 2;
         for (int j = 0; j < N; j++) {
@@ -358,18 +418,18 @@ public final class Hud {
                 }
                 int mx = (int) (ox + half + rx);
                 int my = (int) (oy + half + rz);
-                g.fill(mx - 2, my - 2, mx + 2, my + 2, Ui.argb(w.color, 1f));
+                Ui.circle(g, mx, my, 2.6f, Ui.argb(w.color, 1f));
             }
             // player marker + facing direction
             double rx = (px - mmCx) / mmBpc * cell;
             double rz = (pz - mmCz) / mmBpc * cell;
             int pxm = (int) (ox + half + rx);
             int pzm = (int) (oy + half + rz);
-            g.fill(pxm - 2, pzm - 2, pxm + 2, pzm + 2, Ui.argb(0xFFFFFF, 1f));
+            Ui.circle(g, pxm, pzm, 2.6f, Ui.argb(0xFFFFFF, 1f));
             double yaw = Math.toRadians(mc.player.getYRot());
             int fx = pxm + (int) Math.round(-Math.sin(yaw) * 6);
             int fz = pzm + (int) Math.round(Math.cos(yaw) * 6);
-            g.fill(fx - 1, fz - 1, fx + 1, fz + 1, Ui.argb(Ui.PURPLE, 1f));
+            Ui.circle(g, fx, fz, 1.6f, Ui.argb(Ui.PURPLE, 1f));
             coords = (int) Math.floor(px) + " " + (int) Math.floor(mc.player.getY()) + " " + (int) Math.floor(pz);
         }
         g.text(font, coords, 3, total + 2, Ui.argb(el.color, Math.max(0.3f, el.opacity)), false);

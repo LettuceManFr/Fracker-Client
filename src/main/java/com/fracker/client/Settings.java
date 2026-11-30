@@ -20,6 +20,15 @@ public final class Settings {
         double zoomFactor = 0.25;
         double zoomSpeed = 0.35;
         int minimapBpc = 2; // blocks per minimap cell (1,2,4,8)
+        boolean customTitle = true;      // use the Fracker main menu
+        boolean themeScreens = true;     // grey Fracker backdrop on vanilla menus
+        boolean chatSoft = true;         // calmer chat
+        double chatBg = 0.25;            // chat background opacity 0..1
+        double chatTextOpacity = 0.85;   // chat text opacity 0..1
+        boolean chatTimestamps = true;   // small grey time before system messages
+        boolean chatMuteSystem = true;   // grey system/command messages
+        boolean comboCounter = true;     // count hits for the combo HUD element
+        int lastTab = 1;                 // tab the Fracker menu opens on
         List<String> splashes = new ArrayList<>(List.of(
                 "Play better.", "Check the price first!", "Lettuce be rich.", "Unseen SMP ready.", "Sell high, buy low."));
     }

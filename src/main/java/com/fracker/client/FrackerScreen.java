@@ -10,24 +10,42 @@ import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.function.DoubleConsumer;
 
 /**
- * The Fracker Click GUI (Right Shift). Tabs: Price Book, Market, Calculator, Macros, Settings.
+ * The Fracker Click GUI (Right Shift). Tabs: Waypoints, Price, Market, Calc, Macros, PvP, HUD, Settings.
  */
 public class FrackerScreen extends Screen {
-    private static final String[] TABS = {"Price", "Market", "Calc", "Macros", "Waypoints", "HUD", "Settings"};
+    private static final String[] TABS = {"Waypoints", "Price", "Market", "Calc", "Macros", "PvP", "HUD", "Settings"};
+    private static final String[] SUBS = {"Manage your waypoints.", "Prices you have scanned.", "Trends from your scans.",
+            "Work out your profit.", "Run chat commands on a key.", "Combat helpers and counters.",
+            "Choose what shows on screen.", "Tune the client."};
+    private static final Icons.Icon[] TAB_ICONS = {Icons::pin, Icons::dollar, Icons::chart, Icons::calc, Icons::cube,
+            Icons::swords, Icons::layout, Icons::gear};
     private static final String[] CALC_LABELS = {"Purchase price (each)", "Selling price (each)", "Quantity", "Fees (%)", "Other costs ($)"};
 
+    static final int TAB_WAYPOINTS = 0, TAB_PRICE = 1, TAB_MARKET = 2, TAB_CALC = 3, TAB_MACROS = 4, TAB_PVP = 5,
+            TAB_HUD = 6, TAB_SETTINGS = 7;
+
     private record Hit(int x, int y, int w, int h, Runnable action) {}
+
+    private record Slider(int x, int y, int w, int h, double min, double max, DoubleConsumer set) {}
 
     private final Screen parent;
     private final long opened = System.currentTimeMillis();
     private final List<Hit> hits = new ArrayList<>();
+    private final List<Slider> sliders = new ArrayList<>();
+    private final Map<String, Float> glides = new HashMap<>();
+    private Slider activeSlider;
     private boolean bgDrawn;
     private int tab;
-    private int px, py, pw, ph, cardX, cardW, cx, cy, cw, ch;
+
+    // geometry
+    private int px, py, pw, ph, sbW, cardX, cardY, cardW, cardH, hdrH, cx, cy, cw, ch;
 
     // price tab
     private EditBox search;
@@ -52,7 +70,7 @@ public class FrackerScreen extends Screen {
 
     public FrackerScreen(int tab, Screen parent) {
         super(Component.literal("Fracker"));
-        this.tab = tab;
+        this.tab = Math.max(0, Math.min(TABS.length - 1, tab));
         this.parent = parent;
     }
 
@@ -60,27 +78,37 @@ public class FrackerScreen extends Screen {
 
     @Override
     protected void init() {
-        pw = Math.min(this.width - 24, 620);
-        ph = Math.min(this.height - 24, 330);
+        pw = Math.min(this.width - 24, 640);
+        ph = Math.min(this.height - 24, 336);
         px = (this.width - pw) / 2;
         py = (this.height - ph) / 2;
-        cardX = px + 114;
-        cardW = pw - 122;
-        cx = cardX + 10;
-        cw = cardW - 20;
-        cy = py + 16;
-        ch = ph - 32;
+        sbW = 104;
+        cardX = px + 8 + sbW + 8;
+        cardY = py + 8;
+        cardW = px + pw - 8 - cardX;
+        cardH = ph - 16;
+        hdrH = 40;
+        cx = cardX + 12;
+        cw = cardW - 24;
+        // tab code lays things out from cy (the old "title line"); the header now sits above it
+        cy = cardY + hdrH - 8;
+        ch = cardY + cardH - 10 - cy;
         rebuild();
     }
 
     private void setTab(int t) {
+        saveAll();
+        tab = t;
+        Settings.d.lastTab = t;
+        scroll = 0;
+        rebuild();
+    }
+
+    private void saveAll() {
         MacroManager.save();
         Waypoints.save();
         Hud.save();
         Settings.save();
-        tab = t;
-        scroll = 0;
-        rebuild();
     }
 
     private void rebuild() {
@@ -89,11 +117,11 @@ public class FrackerScreen extends Screen {
         discordBox = null;
         Arrays.fill(calc, null);
         switch (tab) {
-            case 0 -> buildPrice();
-            case 2 -> buildCalc();
-            case 3 -> buildMacros();
-            case 4 -> buildWaypoints();
-            case 6 -> buildSettings();
+            case TAB_WAYPOINTS -> buildWaypoints();
+            case TAB_PRICE -> buildPrice();
+            case TAB_CALC -> buildCalc();
+            case TAB_MACROS -> buildMacros();
+            case TAB_SETTINGS -> buildSettings();
             default -> { }
         }
     }
@@ -161,11 +189,29 @@ public class FrackerScreen extends Screen {
     }
 
     private void buildSettings() {
-        discordBox = new EditBox(this.font, cx, cy + 118, Math.min(cw, 330), 16, Component.literal("Discord"));
+        discordBox = new EditBox(this.font, cx, cy + ch - 34, Math.min(cw, 360), 16, Component.literal("Discord"));
         discordBox.setMaxLength(200);
         discordBox.setValue(Settings.d.UNSEEN_SMP_DISCORD_URL == null ? "" : Settings.d.UNSEEN_SMP_DISCORD_URL);
         discordBox.setResponder(v -> Settings.d.UNSEEN_SMP_DISCORD_URL = v);
         this.addRenderableWidget(discordBox);
+    }
+
+    private void buildWaypoints() {
+        List<Waypoints.WP> l = Waypoints.list;
+        if (wpSel >= l.size()) wpSel = l.size() - 1;
+        if (wpSel < 0) return;
+        Waypoints.WP w = l.get(wpSel);
+        int ex = cx + 206;
+        EditBox name = new EditBox(this.font, ex, cy + 30, 100, 16, Component.literal("Name"));
+        name.setMaxLength(32);
+        name.setValue(w.name == null ? "" : w.name);
+        name.setResponder(v -> w.name = v);
+        this.addRenderableWidget(name);
+        EditBox group = new EditBox(this.font, ex + 106, cy + 30, 90, 16, Component.literal("Group"));
+        group.setMaxLength(24);
+        group.setValue(w.group == null ? "" : w.group);
+        group.setResponder(v -> w.group = v);
+        this.addRenderableWidget(group);
     }
 
     private static int parseInt(String s) {
@@ -192,6 +238,15 @@ public class FrackerScreen extends Screen {
         if (event.button() == 0) {
             double mx = event.x();
             double my = event.y();
+            for (int i = sliders.size() - 1; i >= 0; i--) {
+                Slider s = sliders.get(i);
+                if (Ui.in(mx, my, s.x(), s.y(), s.w(), s.h())) {
+                    this.setFocused(null);
+                    activeSlider = s;
+                    dragSlider(mx);
+                    return true;
+                }
+            }
             for (int i = hits.size() - 1; i >= 0; i--) {
                 Hit h = hits.get(i);
                 if (Ui.in(mx, my, h.x(), h.y(), h.w(), h.h())) {
@@ -204,6 +259,33 @@ public class FrackerScreen extends Screen {
         return super.mouseClicked(event, doubleClick);
     }
 
+    private void dragSlider(double mouseX) {
+        Slider s = activeSlider;
+        if (s == null) return;
+        double f = (mouseX - (s.x() + 4)) / Math.max(1, s.w() - 8);
+        f = Math.max(0, Math.min(1, f));
+        s.set().accept(s.min() + f * (s.max() - s.min()));
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (activeSlider != null) {
+            dragSlider(event.x());
+            return true;
+        }
+        return super.mouseDragged(event, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (activeSlider != null) {
+            activeSlider = null;
+            Settings.save();
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         scroll -= scrollY * 16;
@@ -213,10 +295,7 @@ public class FrackerScreen extends Screen {
 
     @Override
     public void onClose() {
-        MacroManager.save();
-        Waypoints.save();
-        Hud.save();
-        Settings.save();
+        saveAll();
         this.minecraft.gui.setScreen(parent);
     }
 
@@ -237,9 +316,17 @@ public class FrackerScreen extends Screen {
 
     // ------------------------------------------------------------ drawing helpers
 
+    /** Open animation (0..1). */
     private float anim() {
-        float t = Math.min(1f, (System.currentTimeMillis() - opened) / 240f);
-        return 1f - (1f - t) * (1f - t) * (1f - t);
+        return Ui.ease((System.currentTimeMillis() - opened) / 260f);
+    }
+
+    /** Smooth 0..1 value that glides toward its target (hover, switches). */
+    private float glide(String key, boolean on) {
+        float cur = glides.getOrDefault(key, on ? 1f : 0f);
+        cur += ((on ? 1f : 0f) - cur) * 0.25f;
+        glides.put(key, cur);
+        return cur;
     }
 
     private void txt(GuiGraphicsExtractor g, String s, int x, int y, int rgb) {
@@ -278,52 +365,123 @@ public class FrackerScreen extends Screen {
         return s / 86400 + "d ago";
     }
 
+    /** Smooth pill button. */
     private void button(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, int h, String label, boolean on, Runnable r) {
-        boolean hov = Ui.in(mx, my, x, y, w, h);
-        int base = on ? Ui.PURPLE : (hov ? 0x3B3E49 : Ui.PANEL);
-        Ui.rrect(g, x, y, w, h, Math.min(6, h / 2), Ui.argb(base, anim()));
-        txtC(g, label, x + w / 2, y + (h - 8) / 2, on ? 0xFFFFFF : Ui.TEXT);
+        float a = anim();
+        float hv = glide("b:" + label + ":" + x + ":" + y, Ui.in(mx, my, x, y, w, h));
+        int base = on ? Ui.lerp(Ui.PURPLE, 0x9B8BFF, hv) : Ui.lerp(Ui.PANEL, 0x3E4150, hv);
+        Ui.rrect(g, x - 0.5f, y - 0.5f, w + 1, h + 1, (h + 1) / 2f, Ui.argb(0xFFFFFF, (on ? 0.14f : 0.06f) * a));
+        Ui.rrect(g, x, y, w, h, h / 2f, Ui.argb(base, a));
+        txtC(g, label, x + w / 2, y + (h - 8) / 2 + 1, on ? 0xFFFFFF : Ui.TEXT);
         hits.add(new Hit(x, y, w, h, r));
+    }
+
+    /** Small square icon button. */
+    private void iconButton(GuiGraphicsExtractor g, int mx, int my, int x, int y, int size, String key, Icons.Icon icon, int fg, Runnable r) {
+        float a = anim();
+        float hv = glide("i:" + key + ":" + x + ":" + y, Ui.in(mx, my, x, y, size, size));
+        int base = Ui.lerp(Ui.PANEL, 0x3E4150, hv);
+        Ui.rrect(g, x, y, size, size, size / 2.6f, Ui.argb(base, a));
+        icon.draw(g, x + (size - Icons.SIZE) / 2, y + (size - Icons.SIZE) / 2, Ui.argb(Ui.lerp(fg, 0xFFFFFF, hv), a), Ui.argb(base, a));
+        hits.add(new Hit(x, y, size, size, r));
+    }
+
+    /** A row with a label and a smooth animated switch. */
+    private void toggle(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, int h, String label, boolean value, Runnable flip) {
+        float a = anim();
+        float hv = glide("r:" + label + ":" + x + ":" + y, Ui.in(mx, my, x, y, w, h));
+        float t = glide("t:" + label + ":" + x + ":" + y, value);
+        Ui.rrect(g, x, y, w, h, 8, Ui.argb(Ui.lerp(Ui.PANEL, 0x373A45, hv), a));
+        txt(g, label, x + 10, y + (h - 8) / 2 + 1, Ui.TEXT);
+        int tw = 24, th = 13;
+        int tx = x + w - 10 - tw;
+        int ty = y + (h - th) / 2;
+        Ui.rrect(g, tx, ty, tw, th, th / 2f, Ui.argb(Ui.lerp(0x4A4D5A, Ui.PURPLE, t), a));
+        Ui.circle(g, tx + 6.5f + t * (tw - 13), ty + th / 2f, 4.9f, Ui.argb(0xF2F2F5, a));
+        hits.add(new Hit(x, y, w, h, flip));
+    }
+
+    /** A row with a label, a draggable slider and the current value. */
+    private void sliderRow(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, int h, String label,
+                           double v, double min, double max, String valueText, DoubleConsumer set) {
+        float a = anim();
+        Ui.rrect(g, x, y, w, h, 8, Ui.argb(Ui.PANEL, a));
+        txt(g, label, x + 10, y + (h - 8) / 2 + 1, Ui.TEXT);
+        int tx = x + (int) (w * 0.42);
+        int tw = w - (tx - x) - 46;
+        int ty = y + h / 2;
+        double f = Math.max(0, Math.min(1, (v - min) / (max - min)));
+        Ui.rrect(g, tx, ty - 1.5f, tw, 3, 1.5f, Ui.argb(0x4A4D5A, a));
+        Ui.rrect(g, tx, ty - 1.5f, (float) (tw * f), 3, 1.5f, Ui.argb(Ui.PURPLE, a));
+        boolean active = activeSlider != null && activeSlider.set() == set;
+        float hv = glide("s:" + label, active || Ui.in(mx, my, tx - 4, y, tw + 8, h));
+        Ui.circle(g, (float) (tx + tw * f), ty, 4.2f + 0.8f * hv, Ui.argb(0xF2F2F5, a));
+        txtR(g, valueText, x + w - 8, y + (h - 8) / 2 + 1, Ui.TEXT2);
+        sliders.add(new Slider(tx - 4, y, tw + 8, h, min, max, set));
     }
 
     // ------------------------------------------------------------ main draw
 
     private void drawUi(GuiGraphicsExtractor g, int mx, int my) {
         hits.clear();
+        sliders.clear();
         float a = anim();
-        g.fill(0, 0, this.width, this.height, Ui.argb(0x0E0F12, 0.62f * a));
-        Ui.rrect(g, px + 2, py + 4, pw, ph, 12, Ui.argb(0x000000, 0.30f * a));
-        Ui.rrect(g, px, py, pw, ph, 12, Ui.argb(Ui.BG, 0.97f * a));
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null) g.fill(0, 0, this.width, this.height, Ui.argb(0x0E0F12, 0.62f * a));
+        else Theme.background(g, this.width, this.height);
 
-        // sidebar
-        Ui.rrect(g, px + 8, py + 8, 98, ph - 16, 9, Ui.argb(Ui.BG2, a));
-        txt(g, "FRACKER", px + 20, py + 18, Ui.PURPLE);
-        txt(g, "v0.3.0", px + 20, py + 30, Ui.TEXT2);
+        // window
+        Ui.shadow(g, px, py, pw, ph, 14, 12f, 0.7f * a);
+        Ui.panel(g, px, py, pw, ph, 14, Ui.argb(Ui.BG, 0.97f * a), Ui.argb(0xFFFFFF, 0.06f * a), 0.5f);
+
+        // sidebar: brand, tabs, status
+        Ui.rrect(g, px + 14, py + 12, 22, 22, 7, Ui.argb(Ui.PURPLE, a));
+        Ui.rrect(g, px + 14, py + 12, 22, 11, 7, Ui.argb(0xFFFFFF, 0.10f * a));
+        txtC(g, "F", px + 25, py + 19, 0xFFFFFF);
+        txt(g, "Fracker", px + 42, py + 13, Ui.TEXT);
+        txt(g, "Client", px + 42, py + 24, Ui.TEXT2);
         for (int i = 0; i < TABS.length; i++) {
             final int idx = i;
-            int ty = py + 44 + i * 22;
+            int ty = py + 46 + i * 24;
+            int tx = px + 8;
+            int tw = sbW;
             boolean on = tab == i;
-            boolean hov = Ui.in(mx, my, px + 14, ty, 86, 20);
-            if (on || hov) Ui.rrect(g, px + 14, ty, 86, 20, 7, Ui.argb(on ? Ui.PURPLE : Ui.PANEL, a));
-            txt(g, TABS[i], px + 24, ty + 6, on ? 0xFFFFFF : Ui.TEXT);
-            hits.add(new Hit(px + 14, ty, 86, 20, () -> setTab(idx)));
+            float hv = glide("tab:" + i, Ui.in(mx, my, tx, ty, tw, 22));
+            float sel = glide("sel:" + i, on);
+            if (sel > 0.02f || hv > 0.02f) {
+                int fill = Ui.lerp(0x2A2C34, 0x3B3E4A, Math.max(sel, 0f));
+                float fa = Math.max(sel, hv * 0.55f);
+                Ui.panel(g, tx, ty, tw, 22, 11, Ui.argb(fill, fa * a), Ui.argb(0xFFFFFF, 0.07f * sel * a), 0.5f);
+            }
+            int fg = Ui.lerp(Ui.TEXT2, 0xFFFFFF, Math.max(sel, hv));
+            TAB_ICONS[i].draw(g, tx + 10, ty + 5, Ui.argb(fg, a), Ui.argb(0x3B3E4A, a));
+            txt(g, TABS[i], tx + 29, ty + 7, fg);
+            hits.add(new Hit(tx, ty, tw, 22, () -> setTab(idx)));
         }
-        button(g, mx, my, px + 14, py + ph - 34, 86, 20, "Close", false, this::onClose);
+        Ui.rrect(g, px + 16, py + ph - 40, sbW - 16, 0.5f, 0.25f, Ui.argb(0xFFFFFF, 0.10f * a));
+        Ui.circle(g, px + 20f, py + ph - 26f, 3.2f, Ui.argb(Ui.GREEN, a));
+        txt(g, "Ready", px + 28, py + ph - 30, Ui.TEXT);
+        txt(g, "v0.3.0", px + 16, py + ph - 19, Ui.TEXT2);
 
-        // content card
-        Ui.rrect(g, cardX, py + 8, cardW, ph - 16, 9, Ui.argb(Ui.BG2, a));
+        // content card + header
+        Ui.panel(g, cardX, cardY, cardW, cardH, 12, Ui.argb(Ui.BG2, a), Ui.argb(0xFFFFFF, 0.05f * a), 0.5f);
+        TAB_ICONS[tab].draw(g, cx, cardY + 12, Ui.argb(Ui.TEXT, a), Ui.argb(Ui.BG2, a));
+        txt(g, TABS[tab], cx + 20, cardY + 9, Ui.TEXT);
+        txt(g, SUBS[tab], cx + 20, cardY + 21, Ui.TEXT2);
+        iconButton(g, mx, my, cardX + cardW - 12 - 20, cardY + 9, 20, "close", Icons::close, Ui.TEXT2, this::onClose);
+        Ui.rrect(g, cx, cardY + hdrH - 3, cw, 0.5f, 0.25f, Ui.argb(0xFFFFFF, 0.08f * a));
+
         switch (tab) {
-            case 0 -> drawPrice(g, mx, my);
-            case 1 -> drawMarket(g);
-            case 2 -> drawCalc(g);
-            case 3 -> drawMacros(g, mx, my);
-            case 4 -> drawWaypoints(g, mx, my);
-            case 5 -> drawHudTab(g, mx, my);
+            case TAB_WAYPOINTS -> drawWaypoints(g, mx, my);
+            case TAB_PRICE -> drawPrice(g, mx, my);
+            case TAB_MARKET -> drawMarket(g);
+            case TAB_CALC -> drawCalc(g);
+            case TAB_MACROS -> drawMacros(g, mx, my);
+            case TAB_PVP -> drawPvp(g, mx, my);
+            case TAB_HUD -> drawHudTab(g, mx, my);
             default -> drawSettings(g, mx, my);
         }
     }
-
-    // ------------------------------------------------------------ price tab
 
     private List<PriceBook.ItemEntry> filtered() {
         String q = query.toLowerCase(Locale.ROOT).trim();
@@ -353,18 +511,19 @@ public class FrackerScreen extends Screen {
         return l;
     }
 
+    // ------------------------------------------------------------ price tab
+
     private void drawPrice(GuiGraphicsExtractor g, int mx, int my) {
         Minecraft mc = Minecraft.getInstance();
-        txt(g, "Price Book", cx, cy, Ui.TEXT);
         if (mc.player != null) {
-            txtR(g, "Inventory worth: " + money(InventoryValue.inventoryTotal(mc)), cx + cw, cy, Ui.GREEN);
+            txtR(g, "Inventory worth  " + money(InventoryValue.inventoryTotal(mc)), cardX + cardW - 12 - 20 - 10, cardY + 15, Ui.GREEN);
         }
         int bx = cx + 116;
         int by = cy + 14;
-        button(g, mx, my, bx, by, 40, 16, "Name", sort == 0, () -> sort = 0);
-        button(g, mx, my, bx + 44, by, 40, 16, "Price", sort == 1, () -> sort = 1);
-        button(g, mx, my, bx + 88, by, 48, 16, "Change", sort == 2, () -> sort = 2);
-        button(g, mx, my, bx + 140, by, 36, 16, "Favs", favOnly, () -> favOnly = !favOnly);
+        button(g, mx, my, bx, by, 42, 16, "Name", sort == 0, () -> sort = 0);
+        button(g, mx, my, bx + 46, by, 42, 16, "Price", sort == 1, () -> sort = 1);
+        button(g, mx, my, bx + 92, by, 50, 16, "Change", sort == 2, () -> sort = 2);
+        button(g, mx, my, bx + 146, by, 40, 16, "Favs", favOnly, () -> favOnly = !favOnly);
 
         PriceBook.ItemEntry sel = null;
         List<PriceBook.ItemEntry> rows = filtered();
@@ -372,9 +531,9 @@ public class FrackerScreen extends Screen {
 
         int lx = cx;
         int ly = cy + 38;
-        int lw = sel != null ? cw - 150 : cw;
+        int lw = sel != null ? cw - 154 : cw;
         int lh = ch - 40;
-        int rowH = 16;
+        int rowH = 17;
 
         if (rows.isEmpty()) {
             txt(g, PriceBook.entries().isEmpty() ? "No prices saved yet." : "Nothing matches.", lx + 4, ly + 6, Ui.TEXT2);
@@ -393,37 +552,36 @@ public class FrackerScreen extends Screen {
             boolean isSel = e.id != null && e.id.equals(selected);
             boolean visible = ry >= ly && ry + rowH <= ly + lh;
             boolean hov = visible && Ui.in(mx, my, lx, ry, lw, rowH);
-            if (isSel || hov) Ui.rrect(g, lx, ry, lw - 6, rowH - 1, 4, Ui.argb(isSel ? Ui.PURPLE : Ui.PANEL, isSel ? 0.55f * anim() : anim()));
-            txt(g, e.favorite ? "*" : "-", lx + 6, ry + 4, e.favorite ? Ui.GOLD : Ui.TEXT2);
-            txt(g, trim(e.name, lw - 18 - 130), lx + 18, ry + 4, Ui.TEXT);
-            txtR(g, money(e.price), lx + lw - 62, ry + 4, Ui.TEXT);
+            if (isSel || hov) Ui.rrect(g, lx, ry, lw - 6, rowH - 1, 6, Ui.argb(isSel ? Ui.PURPLE : Ui.PANEL, isSel ? 0.55f * anim() : anim()));
+            Icons.star(g, lx + 3, ry + 2, Ui.argb(e.favorite ? Ui.GOLD : 0x5A5D6B, anim()), 0);
+            txt(g, trim(e.name, lw - 22 - 130), lx + 20, ry + 5, Ui.TEXT);
+            txtR(g, money(e.price), lx + lw - 62, ry + 5, Ui.TEXT);
             Double c = PriceBook.changePct(e);
-            txtR(g, pct(c), lx + lw - 10, ry + 4, c == null ? Ui.TEXT2 : (c >= 0 ? Ui.GREEN : Ui.RED));
+            txtR(g, pct(c), lx + lw - 10, ry + 5, c == null ? Ui.TEXT2 : (c >= 0 ? Ui.GREEN : Ui.RED));
             if (visible) {
                 final PriceBook.ItemEntry fe = e;
-                hits.add(new Hit(lx + 14, ry, lw - 20, rowH, () -> selected = fe.id));
-                hits.add(new Hit(lx, ry, 14, rowH, () -> PriceBook.toggleFavorite(fe)));
+                hits.add(new Hit(lx + 16, ry, lw - 22, rowH, () -> selected = fe.id));
+                hits.add(new Hit(lx, ry, 16, rowH, () -> PriceBook.toggleFavorite(fe)));
             }
         }
         g.disableScissor();
         if (maxScroll > 0) {
             int barH = Math.max(14, (int) (lh * (lh / (double) (rows.size() * rowH))));
             int barY = ly + (int) ((lh - barH) * (scroll / maxScroll));
-            Ui.rrect(g, lx + lw - 4, barY, 3, barH, 1, Ui.argb(Ui.PURPLE, 0.8f * anim()));
+            Ui.rrect(g, lx + lw - 4, barY, 3, barH, 1.5f, Ui.argb(Ui.PURPLE, 0.8f * anim()));
         }
-        if (sel != null) drawDetail(g, mx, my, sel, cx + cw - 144, ly, 144, lh);
+        if (sel != null) drawDetail(g, mx, my, sel, cx + cw - 148, ly, 148, lh);
     }
 
     private void drawDetail(GuiGraphicsExtractor g, int mx, int my, PriceBook.ItemEntry e, int dx, int dy, int dw, int dh) {
-        Ui.rrect(g, dx, dy, dw, dh, 8, Ui.argb(Ui.BG, anim()));
-        int x = dx + 8;
-        int y = dy + 8;
-        txt(g, trim(e.name, dw - 30), x, y, Ui.TEXT);
-        txt(g, "x", dx + dw - 12, y, Ui.TEXT2);
-        hits.add(new Hit(dx + dw - 16, dy + 4, 14, 14, () -> selected = null));
-        y += 11;
-        txt(g, trim(e.id, dw - 16), x, y, Ui.TEXT2);
-        y += 14;
+        Ui.panel(g, dx, dy, dw, dh, 10, Ui.argb(Ui.BG, anim()), Ui.argb(0xFFFFFF, 0.05f * anim()), 0.5f);
+        int x = dx + 10;
+        int y = dy + 9;
+        txt(g, trim(e.name, dw - 34), x, y, Ui.TEXT);
+        iconButton(g, mx, my, dx + dw - 22, dy + 6, 14, "detail-x", Icons::close, Ui.TEXT2, () -> selected = null);
+        y += 12;
+        txt(g, trim(e.id, dw - 20), x, y, Ui.TEXT2);
+        y += 15;
         txt(g, money(e.price), x, y, Ui.PURPLE);
         y += 12;
         Double c = PriceBook.changePct(e);
@@ -438,9 +596,9 @@ public class FrackerScreen extends Screen {
         txt(g, "Scans " + e.history.size() + " / " + ago(e.updated), x, y, Ui.TEXT2);
         y += 14;
 
-        int gh = dy + dh - 26 - y;
+        int gh = dy + dh - 28 - y;
         if (gh >= 20 && e.history.size() >= 2) {
-            int gw = dw - 16;
+            int gw = dw - 20;
             int n = Math.min(e.history.size(), 40);
             int start = e.history.size() - n;
             double lo = Double.MAX_VALUE;
@@ -450,29 +608,31 @@ public class FrackerScreen extends Screen {
                 lo = Math.min(lo, p);
                 hi = Math.max(hi, p);
             }
-            int bw = Math.max(1, gw / n);
+            float px0 = 0, py0 = 0;
             for (int i = 0; i < n; i++) {
                 double p = e.history.get(start + i).price;
                 double f = hi > lo ? (p - lo) / (hi - lo) : 0.5;
-                int bh = 4 + (int) (f * (gh - 4));
-                int bx = x + i * bw;
-                g.fill(bx, y + gh - bh, bx + Math.max(1, bw - (bw > 2 ? 1 : 0)), y + gh, Ui.argb(Ui.PURPLE, anim()));
+                float gx = x + (n == 1 ? 0 : i * (gw / (float) (n - 1)));
+                float gy = y + gh - 3 - (float) (f * (gh - 8));
+                if (i > 0) Ui.line(g, px0, py0, gx, gy, 1.1f, Ui.argb(Ui.PURPLE, anim()));
+                px0 = gx;
+                py0 = gy;
             }
+            Ui.circle(g, px0, py0, 2.2f, Ui.argb(0xFFFFFF, anim()));
         } else if (e.history.size() < 2) {
             txt(g, "Needs 2+ scans for a graph", x, y, Ui.TEXT2);
         }
         final PriceBook.ItemEntry fe = e;
-        button(g, mx, my, x, dy + dh - 22, dw - 16, 16, e.favorite ? "Unfavorite" : "Favorite", e.favorite, () -> PriceBook.toggleFavorite(fe));
+        button(g, mx, my, x, dy + dh - 24, dw - 20, 16, e.favorite ? "Unfavorite" : "Favorite", e.favorite, () -> PriceBook.toggleFavorite(fe));
     }
 
     // ------------------------------------------------------------ market tab
 
     private void drawMarket(GuiGraphicsExtractor g) {
-        txt(g, "Market (from prices you scanned)", cx, cy, Ui.TEXT);
         List<PriceBook.ItemEntry> all = PriceBook.entries();
         if (all.isEmpty()) {
-            txt(g, "No prices saved yet. Hover items with a 'Worth' line,", cx, cy + 20, Ui.TEXT2);
-            txt(g, "or open chests, and trends will show up here.", cx, cy + 32, Ui.TEXT2);
+            txt(g, "No prices saved yet. Hover items with a 'Worth' line,", cx, cy + 16, Ui.TEXT2);
+            txt(g, "or open chests, and trends will show up here.", cx, cy + 28, Ui.TEXT2);
             return;
         }
         List<PriceBook.ItemEntry> movers = new ArrayList<>();
@@ -488,25 +648,27 @@ public class FrackerScreen extends Screen {
         lose.sort((x, y) -> Double.compare(PriceBook.changePct(x), PriceBook.changePct(y)));
 
         int half = cw / 2;
-        txt(g, "Biggest gainers", cx, cy + 16, Ui.GREEN);
-        txt(g, "Biggest losers", cx + half, cy + 16, Ui.RED);
+        Ui.rrect(g, cx, cy + 12, half - 4, 76, 9, Ui.argb(Ui.PANEL, anim()));
+        Ui.rrect(g, cx + half, cy + 12, half, 76, 9, Ui.argb(Ui.PANEL, anim()));
+        txt(g, "Biggest gainers", cx + 10, cy + 18, Ui.GREEN);
+        txt(g, "Biggest losers", cx + half + 10, cy + 18, Ui.RED);
         for (int i = 0; i < 5; i++) {
-            int y = cy + 28 + i * 11;
+            int y = cy + 32 + i * 11;
             if (i < gain.size()) {
                 PriceBook.ItemEntry e = gain.get(i);
-                txt(g, trim(e.name, half - 62), cx, y, Ui.TEXT);
-                txtR(g, pct(PriceBook.changePct(e)), cx + half - 10, y, Ui.GREEN);
+                txt(g, trim(e.name, half - 80), cx + 10, y, Ui.TEXT);
+                txtR(g, pct(PriceBook.changePct(e)), cx + half - 14, y, Ui.GREEN);
             }
             if (i < lose.size()) {
                 PriceBook.ItemEntry e = lose.get(i);
-                txt(g, trim(e.name, half - 62), cx + half, y, Ui.TEXT);
-                txtR(g, pct(PriceBook.changePct(e)), cx + cw, y, Ui.RED);
+                txt(g, trim(e.name, half - 80), cx + half + 10, y, Ui.TEXT);
+                txtR(g, pct(PriceBook.changePct(e)), cx + cw - 10, y, Ui.RED);
             }
         }
-        if (gain.isEmpty() && lose.isEmpty()) txt(g, "Prices have not changed yet.", cx, cy + 28, Ui.TEXT2);
+        if (gain.isEmpty() && lose.isEmpty()) txt(g, "Prices have not changed yet.", cx + 10, cy + 32, Ui.TEXT2);
 
         // opportunities: current price below the average of what you scanned
-        int oy = cy + 92;
+        int oy = cy + 98;
         txt(g, "Money makers (priced below your scanned average)", cx, oy, Ui.GOLD);
         txt(g, "Item", cx, oy + 14, Ui.TEXT2);
         txtR(g, "Now", cx + cw - 190, oy + 14, Ui.TEXT2);
@@ -542,7 +704,6 @@ public class FrackerScreen extends Screen {
     // ------------------------------------------------------------ calculator tab
 
     private void drawCalc(GuiGraphicsExtractor g) {
-        txt(g, "Profit Calculator", cx, cy, Ui.TEXT);
         for (int i = 0; i < 5; i++) txt(g, CALC_LABELS[i], cx, cy + 30 + i * 32, Ui.TEXT2);
 
         double buy = num(calcVals[0]);
@@ -557,31 +718,29 @@ public class FrackerScreen extends Screen {
         double profitPct = invest > 0 ? profit / invest * 100.0 : 0;
         double breakEven = (qty > 0 && keep > 0) ? invest / (qty * keep) : 0;
 
-        int rx = cx + 160;
-        int rw = Math.max(120, cw - 160);
-        Ui.rrect(g, rx, cy + 22, rw, 130, 8, Ui.argb(Ui.BG, anim()));
-        int y = cy + 32;
-        txt(g, "Total investment", rx + 10, y, Ui.TEXT2);
-        txtR(g, money(invest), rx + rw - 10, y, Ui.TEXT);
+        int rx = cx + 168;
+        int rw = Math.max(120, cw - 168);
+        Ui.panel(g, rx, cy + 22, rw, 132, 10, Ui.argb(Ui.BG, anim()), Ui.argb(0xFFFFFF, 0.05f * anim()), 0.5f);
+        int y = cy + 34;
+        txt(g, "Total investment", rx + 12, y, Ui.TEXT2);
+        txtR(g, money(invest), rx + rw - 12, y, Ui.TEXT);
         y += 20;
-        txt(g, "Expected revenue", rx + 10, y, Ui.TEXT2);
-        txtR(g, money(revenue), rx + rw - 10, y, Ui.TEXT);
+        txt(g, "Expected revenue", rx + 12, y, Ui.TEXT2);
+        txtR(g, money(revenue), rx + rw - 12, y, Ui.TEXT);
         y += 20;
-        txt(g, "Estimated profit", rx + 10, y, Ui.TEXT2);
-        txtR(g, money(profit), rx + rw - 10, y, profit >= 0 ? Ui.GREEN : Ui.RED);
+        txt(g, "Estimated profit", rx + 12, y, Ui.TEXT2);
+        txtR(g, money(profit), rx + rw - 12, y, profit >= 0 ? Ui.GREEN : Ui.RED);
         y += 20;
-        txt(g, "Profit %", rx + 10, y, Ui.TEXT2);
-        txtR(g, String.format(Locale.US, "%.1f%%", profitPct), rx + rw - 10, y, profit >= 0 ? Ui.GREEN : Ui.RED);
+        txt(g, "Profit %", rx + 12, y, Ui.TEXT2);
+        txtR(g, String.format(Locale.US, "%.1f%%", profitPct), rx + rw - 12, y, profit >= 0 ? Ui.GREEN : Ui.RED);
         y += 20;
-        txt(g, "Break-even price", rx + 10, y, Ui.TEXT2);
-        txtR(g, money(breakEven), rx + rw - 10, y, Ui.TEXT);
-        y += 20;
+        txt(g, "Break-even price", rx + 12, y, Ui.TEXT2);
+        txtR(g, money(breakEven), rx + rw - 12, y, Ui.TEXT);
     }
 
     // ------------------------------------------------------------ macros tab
 
     private void drawMacros(GuiGraphicsExtractor g, int mx, int my) {
-        txt(g, "Macros", cx, cy, Ui.TEXT);
         List<MacroManager.MacroDef> ms = MacroManager.macros;
         button(g, mx, my, cx, cy + 14, 124, 16, "+ New macro", false, () -> {
             MacroManager.macros.add(new MacroManager.MacroDef());
@@ -591,15 +750,15 @@ public class FrackerScreen extends Screen {
         });
         for (int i = 0; i < ms.size(); i++) {
             final int idx = i;
-            int ry = cy + 36 + i * 18;
+            int ry = cy + 36 + i * 19;
             if (ry + 18 > cy + ch) break;
             MacroManager.MacroDef d = ms.get(i);
             boolean on = i == macroSel;
-            boolean hov = Ui.in(mx, my, cx, ry, 124, 16);
-            if (on || hov) Ui.rrect(g, cx, ry, 124, 16, 5, Ui.argb(on ? Ui.PURPLE : Ui.PANEL, anim()));
-            txt(g, trim(d.name, 96), cx + 6, ry + 4, on ? 0xFFFFFF : Ui.TEXT);
-            txt(g, d.enabled ? "+" : "-", cx + 114, ry + 4, d.enabled ? Ui.GREEN : Ui.RED);
-            hits.add(new Hit(cx, ry, 124, 16, () -> {
+            boolean hov = Ui.in(mx, my, cx, ry, 124, 17);
+            if (on || hov) Ui.rrect(g, cx, ry, 124, 17, 8, Ui.argb(on ? Ui.PURPLE : Ui.PANEL, anim()));
+            txt(g, trim(d.name, 96), cx + 8, ry + 5, on ? 0xFFFFFF : Ui.TEXT);
+            Ui.circle(g, cx + 114f, ry + 8.5f, 3f, Ui.argb(d.enabled ? Ui.GREEN : Ui.RED, anim()));
+            hits.add(new Hit(cx, ry, 124, 17, () -> {
                 macroSel = idx;
                 rebuild();
             }));
@@ -636,7 +795,7 @@ public class FrackerScreen extends Screen {
                 MacroManager.save();
                 rebuild();
             });
-            button(g, mx, my, ex + ew - 18, ry, 16, 16, "x", false, () -> {
+            iconButton(g, mx, my, ex + ew - 18, ry, 16, "mx" + i, Icons::close, Ui.TEXT2, () -> {
                 def.actions.remove(idx);
                 MacroManager.save();
                 rebuild();
@@ -674,150 +833,194 @@ public class FrackerScreen extends Screen {
         });
     }
 
-
     // ------------------------------------------------------------ waypoints tab
-
-    private void buildWaypoints() {
-        List<Waypoints.WP> l = Waypoints.list;
-        if (wpSel >= l.size()) wpSel = l.size() - 1;
-        if (wpSel < 0) return;
-        Waypoints.WP w = l.get(wpSel);
-        int ex = cx + 150;
-        EditBox name = new EditBox(this.font, ex, cy + 30, 76, 16, Component.literal("Name"));
-        name.setMaxLength(32);
-        name.setValue(w.name == null ? "" : w.name);
-        name.setResponder(v -> w.name = v);
-        this.addRenderableWidget(name);
-        EditBox group = new EditBox(this.font, ex + 82, cy + 30, 76, 16, Component.literal("Group"));
-        group.setMaxLength(24);
-        group.setValue(w.group == null ? "" : w.group);
-        group.setResponder(v -> w.group = v);
-        this.addRenderableWidget(group);
-    }
 
     private void drawWaypoints(GuiGraphicsExtractor g, int mx, int my) {
         Minecraft mc = Minecraft.getInstance();
-        txt(g, "Waypoints", cx, cy, Ui.TEXT);
         List<Waypoints.WP> l = Waypoints.list;
-        button(g, mx, my, cx, cy + 14, 142, 16, "+ Add waypoint here", false, () -> {
+        String addLabel = "Add Waypoint +";
+        int aw = this.font.width(addLabel) + 22;
+        button(g, mx, my, cardX + cardW - 12 - 20 - 8 - aw, cardY + 10, aw, 18, addLabel, false, () -> {
             int i = Waypoints.addHere(Minecraft.getInstance());
             if (i >= 0) wpSel = i;
             rebuild();
         });
-        if (mc.player == null) txt(g, "Join a world to add waypoints.", cx, cy + 34, Ui.TEXT2);
-        int rows = Math.max(1, (ch - 40) / 18);
-        int off = (int) Math.max(0, Math.min(scroll / 18, Math.max(0, l.size() - rows)));
+        if (mc.player == null) txt(g, "Join a world to add waypoints.", cx, cy + ch - 10, Ui.TEXT2);
+
+        int lw = 198;
+        int rowH = 28;
+        int step = 30;
+        int rows = Math.max(1, (ch - 6) / step);
+        int off = (int) Math.max(0, Math.min(scroll / step, Math.max(0, l.size() - rows)));
         for (int i = 0; i < rows && i + off < l.size(); i++) {
             final int idx = i + off;
             Waypoints.WP w = l.get(idx);
-            int ry = cy + 36 + i * 18;
+            int ry = cy + 12 + i * step;
             boolean on = idx == wpSel;
-            boolean hov = Ui.in(mx, my, cx, ry, 142, 16);
-            if (on || hov) Ui.rrect(g, cx, ry, 142, 16, 5, Ui.argb(on ? Ui.PURPLE : Ui.PANEL, anim()));
-            Ui.rrect(g, cx + 4, ry + 4, 8, 8, 3, Ui.argb(w.color, anim()));
+            boolean hov = Ui.in(mx, my, cx, ry, lw, rowH);
+            float hv = glide("wp:" + idx, hov);
+            Ui.panel(g, cx, ry, lw, rowH, 9, Ui.argb(Ui.lerp(Ui.PANEL, 0x3B3E4A, Math.max(hv, on ? 1f : 0f)), anim()),
+                    Ui.argb(Ui.PURPLE, on ? 0.9f * anim() : 0f), 0.5f);
+            Ui.circle(g, cx + 13f, ry + 14f, 4.6f, Ui.argb(w.color, anim()));
+            txt(g, trim(w.name, lw - 74), cx + 26, ry + 5, w.enabled ? Ui.TEXT : Ui.TEXT2);
+            txt(g, String.format(Locale.US, "X: %.0f  Y: %.0f  Z: %.0f", w.x, w.y, w.z), cx + 26, ry + 16, Ui.TEXT2);
             String dist = mc.player != null && Waypoints.dimKey(mc).equals(w.dim)
                     ? String.format(Locale.US, "%.0fm", Waypoints.distance(mc, w)) : "";
-            txt(g, trim(w.name, 142 - 22 - this.font.width(dist) - 6), cx + 16, ry + 4, w.enabled ? (on ? 0xFFFFFF : Ui.TEXT) : Ui.TEXT2);
-            txtR(g, dist, cx + 138, ry + 4, on ? 0xFFFFFF : Ui.TEXT2);
-            hits.add(new Hit(cx, ry, 142, 16, () -> {
+            txtR(g, dist, cx + lw - 28, ry + 5, Ui.TEXT2);
+            hits.add(new Hit(cx, ry, lw, rowH, () -> {
                 wpSel = idx;
                 rebuild();
             }));
+            iconButton(g, mx, my, cx + lw - 24, ry + 6, 16, "wpdel" + idx, Icons::trash, Ui.TEXT2, () -> {
+                Waypoints.list.remove(idx);
+                wpSel = Math.min(wpSel, Waypoints.list.size() - 1);
+                Waypoints.save();
+                rebuild();
+            });
         }
-        if (l.isEmpty() || wpSel < 0 || wpSel >= l.size()) {
-            txt(g, "No waypoints yet.", cx + 150, cy + 34, Ui.TEXT2);
-            return;
-        }
+        if (l.isEmpty()) txt(g, "No waypoints yet. Press B in game to save where you stand.", cx + 206, cy + 34, Ui.TEXT2);
+        if (l.isEmpty() || wpSel < 0 || wpSel >= l.size()) return;
+
         Waypoints.WP w = l.get(wpSel);
-        int ex = cx + 150;
-        txt(g, "Name", ex, cy + 20, Ui.TEXT2);
-        txt(g, "Group", ex + 82, cy + 20, Ui.TEXT2);
-        txt(g, String.format(Locale.US, "XYZ  %.0f  %.0f  %.0f", w.x, w.y, w.z), ex, cy + 54, Ui.TEXT);
-        txt(g, "Dimension: " + trim(w.dim.replace("ResourceKey[minecraft:dimension / ", "").replace("]", ""), cw - 150 - 70), ex, cy + 66, Ui.TEXT2);
+        int ex = cx + 206;
+        txt(g, "Name", ex, cy + 18, Ui.TEXT2);
+        txt(g, "Group", ex + 106, cy + 18, Ui.TEXT2);
+        txt(g, String.format(Locale.US, "XYZ  %.0f  %.0f  %.0f", w.x, w.y, w.z), ex, cy + 56, Ui.TEXT);
+        txt(g, "Dimension: " + trim(w.dim.replace("ResourceKey[minecraft:dimension / ", "").replace("]", ""), cw - 206 - 70), ex, cy + 68, Ui.TEXT2);
         if (mc.player != null && Waypoints.dimKey(mc).equals(w.dim)) {
-            txt(g, String.format(Locale.US, "%.0f blocks away, %s", Waypoints.distance(mc, w), Waypoints.direction(mc, w)), ex, cy + 78, Ui.GREEN);
+            txt(g, String.format(Locale.US, "%.0f blocks away, %s", Waypoints.distance(mc, w), Waypoints.direction(mc, w)), ex, cy + 80, Ui.GREEN);
         }
-        Ui.rrect(g, ex, cy + 94, 16, 16, 4, Ui.argb(w.color, anim()));
+        Ui.circle(g, ex + 8f, cy + 102f, 8f, Ui.argb(w.color, anim()));
         button(g, mx, my, ex + 22, cy + 94, 52, 16, "Color", false, () -> {
             int idx = 0;
             for (int i = 0; i < Hud.PALETTE.length; i++) if (Hud.PALETTE[i] == w.color) idx = i;
             w.color = Hud.PALETTE[(idx + 1) % Hud.PALETTE.length];
             Waypoints.save();
         });
-        button(g, mx, my, ex + 80, cy + 94, 44, 16, w.enabled ? "On" : "Off", w.enabled, () -> {
+        toggle(g, mx, my, ex, cy + 118, 196, 20, "Show on minimap and HUD", w.enabled, () -> {
             w.enabled = !w.enabled;
             Waypoints.save();
         });
-        button(g, mx, my, ex, cy + 116, 52, 16, "Delete", false, () -> {
-            Waypoints.list.remove(wpSel);
-            wpSel = Math.min(wpSel, Waypoints.list.size() - 1);
-            Waypoints.save();
-            rebuild();
-        });
         txt(g, "Shown on the minimap and in the Waypoints HUD list.", ex, cy + ch - 10, Ui.TEXT2);
+    }
+
+    // ------------------------------------------------------------ PvP tab
+
+    private void hudToggle(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, int h, String id, String label) {
+        Hud.El el = Hud.els.get(id);
+        if (el == null) return;
+        toggle(g, mx, my, x, y, w, h, label, el.enabled, () -> {
+            el.enabled = !el.enabled;
+            if (id.equals("combo")) Settings.d.comboCounter = el.enabled;
+            Hud.save();
+            Settings.save();
+        });
+    }
+
+    private void drawPvp(GuiGraphicsExtractor g, int mx, int my) {
+        int colW = (cw - 8) / 2;
+        int rh = 22;
+        int step = 26;
+        int y0 = cy + 12;
+        String[][] left = {{"combo", "Combo counter"}, {"keys", "Keystrokes"}, {"cps", "CPS counter"}, {"ping", "Ping"}};
+        String[][] right = {{"armor", "Armor status"}, {"effects", "Potion effects"}, {"fps", "FPS"}};
+        for (int i = 0; i < left.length; i++) hudToggle(g, mx, my, cx, y0 + i * step, colW, rh, left[i][0], left[i][1]);
+        for (int i = 0; i < right.length; i++) hudToggle(g, mx, my, cx + colW + 8, y0 + i * step, colW, rh, right[i][0], right[i][1]);
+        int by = y0 + 4 * step + 6;
+        button(g, mx, my, cx, by, 130, 18, "Open HUD editor", true, () -> this.minecraft.gui.setScreen(new HudEditorScreen(this)));
+        txt(g, "Combo counts your hits within 2.5 seconds of each other.", cx, by + 28, Ui.TEXT2);
+        txt(g, "Move and resize every element in the HUD editor.", cx, by + 40, Ui.TEXT2);
     }
 
     // ------------------------------------------------------------ HUD tab
 
     private void drawHudTab(GuiGraphicsExtractor g, int mx, int my) {
-        txt(g, "HUD elements", cx, cy, Ui.TEXT);
-        for (int i = 0; i < Hud.IDS.length; i++) {
-            final String id = Hud.IDS[i];
-            Hud.El el = Hud.els.get(id);
-            if (el == null) continue;
-            int ry = cy + 16 + i * 19;
-            txt(g, Hud.NAMES[i], cx, ry + 4, Ui.TEXT);
-            button(g, mx, my, cx + 124, ry, 38, 16, el.enabled ? "On" : "Off", el.enabled, () -> {
-                el.enabled = !el.enabled;
-                Hud.save();
-            });
+        int colW = (cw - 8) / 2;
+        int n = Hud.IDS.length;
+        int perCol = (n + 1) / 2;
+        int rh = Math.max(14, Math.min(20, (ch - 84) / perCol - 4));
+        int step = rh + 4;
+        int y0 = cy + 12;
+        for (int i = 0; i < n; i++) {
+            int col = i / perCol;
+            int row = i % perCol;
+            hudToggle(g, mx, my, cx + col * (colW + 8), y0 + row * step, colW, rh, Hud.IDS[i], Hud.NAMES[i]);
         }
-        int rx = cx + 184;
-        button(g, mx, my, rx, cy + 16, 120, 18, "Open HUD editor", true,
-                () -> this.minecraft.gui.setScreen(new HudEditorScreen(this)));
-        button(g, mx, my, rx, cy + 38, 120, 16, "Reset HUD", false, Hud::reset);
-        txt(g, "Minimap zoom", rx, cy + 66, Ui.TEXT2);
-        button(g, mx, my, rx, cy + 78, 18, 16, "-", false, () -> {
+        int by = y0 + perCol * step + 6;
+        button(g, mx, my, cx, by, 130, 18, "Open HUD editor", true, () -> this.minecraft.gui.setScreen(new HudEditorScreen(this)));
+        button(g, mx, my, cx + 136, by, 90, 18, "Reset HUD", false, Hud::reset);
+        int zx = cx + 236;
+        txt(g, "Minimap zoom", zx, by + 5, Ui.TEXT2);
+        iconButton(g, mx, my, zx + 76, by + 1, 16, "mm-", Icons::minus, Ui.TEXT, () -> {
             Settings.d.minimapBpc = Math.min(8, Settings.d.minimapBpc * 2);
             Settings.save();
         });
-        txtC(g, Settings.d.minimapBpc + " blk/px", rx + 58, cy + 82, Ui.TEXT);
-        button(g, mx, my, rx + 102, cy + 78, 18, 16, "+", false, () -> {
+        txtC(g, Settings.d.minimapBpc + " blk/px", zx + 118, by + 5, Ui.TEXT);
+        iconButton(g, mx, my, zx + 144, by + 1, 16, "mm+", Icons::plus, Ui.TEXT, () -> {
             Settings.d.minimapBpc = Math.max(1, Settings.d.minimapBpc / 2);
             Settings.save();
         });
-        txt(g, "The editor lets you move, resize and", rx, cy + 104, Ui.TEXT2);
-        txt(g, "recolor every element.", rx, cy + 115, Ui.TEXT2);
     }
 
     // ------------------------------------------------------------ settings tab
 
     private void drawSettings(GuiGraphicsExtractor g, int mx, int my) {
-        txt(g, "Settings", cx, cy, Ui.TEXT);
-        // zoom level
-        txt(g, "Zoom level", cx, cy + 30, Ui.TEXT2);
-        button(g, mx, my, cx + 110, cy + 26, 18, 16, "-", false, () -> {
-            Settings.d.zoomFactor = Math.min(0.8, Math.round((Settings.d.zoomFactor + 0.05) * 100) / 100.0);
+        int colW = (cw - 8) / 2;
+        int rh = 22;
+        int step = 26;
+        int y0 = cy + 12;
+        Minecraft mc = Minecraft.getInstance();
+
+        Hud.El coords = Hud.els.get("coords");
+        if (coords != null) {
+            toggle(g, mx, my, cx, y0, colW, rh, "Show coordinates", coords.enabled, () -> {
+                coords.enabled = !coords.enabled;
+                Hud.save();
+            });
+        }
+        toggle(g, mx, my, cx, y0 + step, colW, rh, "Fracker main menu", Settings.d.customTitle, () -> {
+            Settings.d.customTitle = !Settings.d.customTitle;
             Settings.save();
         });
-        txtC(g, String.format(Locale.US, "%.1fx", 1.0 / Settings.d.zoomFactor), cx + 150, cy + 30, Ui.TEXT);
-        button(g, mx, my, cx + 172, cy + 26, 18, 16, "+", false, () -> {
-            Settings.d.zoomFactor = Math.max(0.1, Math.round((Settings.d.zoomFactor - 0.05) * 100) / 100.0);
+        toggle(g, mx, my, cx, y0 + 2 * step, colW, rh, "Grey menu theme", Settings.d.themeScreens, () -> {
+            Settings.d.themeScreens = !Settings.d.themeScreens;
             Settings.save();
         });
-        // zoom speed
-        txt(g, "Zoom speed", cx, cy + 54, Ui.TEXT2);
-        button(g, mx, my, cx + 110, cy + 50, 18, 16, "-", false, () -> {
-            Settings.d.zoomSpeed = Math.max(0.1, Math.round((Settings.d.zoomSpeed - 0.05) * 100) / 100.0);
+        toggle(g, mx, my, cx, y0 + 3 * step, colW, rh, "Soft chat", Settings.d.chatSoft, () -> {
+            Settings.d.chatSoft = !Settings.d.chatSoft;
+            Settings.save();
+            ChatTweaks.apply(Minecraft.getInstance());
+        });
+        toggle(g, mx, my, cx, y0 + 4 * step, colW, rh, "Chat timestamps", Settings.d.chatTimestamps, () -> {
+            Settings.d.chatTimestamps = !Settings.d.chatTimestamps;
             Settings.save();
         });
-        txtC(g, (int) Math.round(Settings.d.zoomSpeed * 100) + "%", cx + 150, cy + 54, Ui.TEXT);
-        button(g, mx, my, cx + 172, cy + 50, 18, 16, "+", false, () -> {
-            Settings.d.zoomSpeed = Math.min(0.7, Math.round((Settings.d.zoomSpeed + 0.05) * 100) / 100.0);
+        toggle(g, mx, my, cx, y0 + 5 * step, colW, rh, "Mute system messages", Settings.d.chatMuteSystem, () -> {
+            Settings.d.chatMuteSystem = !Settings.d.chatMuteSystem;
             Settings.save();
         });
-        txt(g, "Zoom: hold C   |   Inventory value: V   |   This menu: Right Shift", cx, cy + 76, Ui.TEXT2);
-        txt(g, "(change keys in Options > Controls > Fracker Client)", cx, cy + 87, Ui.TEXT2);
-        txt(g, "Unseen SMP Discord invite link (used by the main menu button)", cx, cy + 105, Ui.TEXT2);
+
+        int rx = cx + colW + 8;
+        sliderRow(g, mx, my, rx, y0, colW, rh, "Chat background", Settings.d.chatBg, 0.0, 0.8,
+                Math.round(Settings.d.chatBg * 100) + "%", v -> {
+                    Settings.d.chatBg = Math.round(v * 100) / 100.0;
+                    ChatTweaks.apply(mc);
+                });
+        sliderRow(g, mx, my, rx, y0 + step, colW, rh, "Chat text", Settings.d.chatTextOpacity, 0.3, 1.0,
+                Math.round(Settings.d.chatTextOpacity * 100) + "%", v -> {
+                    Settings.d.chatTextOpacity = Math.round(v * 100) / 100.0;
+                    ChatTweaks.apply(mc);
+                });
+        sliderRow(g, mx, my, rx, y0 + 2 * step, colW, rh, "Zoom level", 1.0 / Settings.d.zoomFactor, 1.25, 10.0,
+                String.format(Locale.US, "%.1fx", 1.0 / Settings.d.zoomFactor),
+                v -> Settings.d.zoomFactor = Math.round(100.0 / Math.max(1.25, v)) / 100.0);
+        sliderRow(g, mx, my, rx, y0 + 3 * step, colW, rh, "Zoom speed", Settings.d.zoomSpeed, 0.1, 0.7,
+                (int) Math.round(Settings.d.zoomSpeed * 100) + "%",
+                v -> Settings.d.zoomSpeed = Math.round(v * 100) / 100.0);
+
+        int hy = y0 + 6 * step + 4;
+        txt(g, "Zoom: hold C   |   Inventory value: V   |   Quick waypoint: B   |   This menu: Right Shift", cx, hy, Ui.TEXT2);
+        txt(g, "Change keys in Options > Controls > Fracker Client", cx, hy + 11, Ui.TEXT2);
+        txt(g, "Unseen SMP Discord invite link (used by the main menu button)", cx, cy + ch - 46, Ui.TEXT2);
     }
 }
