@@ -171,7 +171,7 @@ public final class Hud {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
         pollClicks(mc);
-        if (mc.options.hideGui) return;
+        if (mc.gui.hud.isHidden()) return;
         if (mc.gui.screen() instanceof HudEditorScreen) return;
         int sw = mc.getWindow().getGuiScaledWidth();
         int sh = mc.getWindow().getGuiScaledHeight();

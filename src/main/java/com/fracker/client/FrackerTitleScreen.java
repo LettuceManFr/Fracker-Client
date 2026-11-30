@@ -1,6 +1,5 @@
 package com.fracker.client;
 
-import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
@@ -57,6 +56,21 @@ public class FrackerTitleScreen extends Screen {
 
     private void txtC(GuiGraphicsExtractor g, String s, int xc, int y, int rgb) {
         txt(g, s, xc - this.font.width(s) / 2, y, rgb);
+    }
+
+    /** Opens a link in the default browser (plain Java, so it does not depend on Minecraft internals). */
+    private static void openUrl(String url) {
+        if (url.chars().anyMatch(Character::isWhitespace)) return;
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+            ProcessBuilder pb;
+            if (os.contains("win")) pb = new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url);
+            else if (os.contains("mac")) pb = new ProcessBuilder("open", url);
+            else pb = new ProcessBuilder("xdg-open", url);
+            pb.start();
+        } catch (Exception e) {
+            FrackerClient.LOGGER.warn("Could not open link: {}", url);
+        }
     }
 
     /** Rounded pill button. The icon + label are centered together as one group. */
@@ -120,8 +134,8 @@ public class FrackerTitleScreen extends Screen {
         g.fill(this.width - m - bs - 7, m + 4, this.width - m - bs - 6, m + bs - 4, Ui.argb(0xFFFFFF, 0.12f * a));
         iconBtn(g, mx, my, this.width - m - bs - 14 - bs, m, bs, Icons::discord, () -> {
             String url = Settings.d.UNSEEN_SMP_DISCORD_URL;
-            if (url != null && url.startsWith("http")) {
-                Util.getPlatform().openUri(url);
+            if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) {
+                openUrl(url.trim());
             } else {
                 FrackerClient.LOGGER.warn("Set UNSEEN_SMP_DISCORD_URL in config/fracker/settings.json (or the Settings tab)");
             }
@@ -146,7 +160,7 @@ public class FrackerTitleScreen extends Screen {
         pill(g, mx, my, bx, by + (btnH + gap), bw, btnH, "Multiplayer", Icons::people, false,
                 () -> this.minecraft.gui.setScreen(new JoinMultiplayerScreen(this)));
         pill(g, mx, my, bx, by + 2 * (btnH + gap), bw, btnH, "Options...", Icons::gear, false,
-                () -> this.minecraft.gui.setScreen(new OptionsScreen(this, this.minecraft.options)));
+                () -> this.minecraft.gui.setScreen(new OptionsScreen(this, this.minecraft.options, false)));
         pill(g, mx, my, bx, by + 3 * (btnH + gap), bw, btnH, "Quit Game", Icons::quit, false,
                 () -> this.minecraft.stop());
 
