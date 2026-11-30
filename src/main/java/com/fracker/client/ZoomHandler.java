@@ -7,9 +7,6 @@ import net.minecraft.client.Minecraft;
 
 /** Hold the zoom key (default C) to smoothly zoom in. Release to smoothly zoom out. */
 public final class ZoomHandler {
-    private static final double ZOOM_FACTOR = 0.25; // lower = more zoom (Minecraft FOV limit is 30)
-    private static final double SPEED = 0.35;       // 0..1, higher = faster
-
     private static KeyMapping zoomKey;
     private static boolean active;
     private static int savedFov;
@@ -35,8 +32,8 @@ public final class ZoomHandler {
         }
         if (!active) return;
 
-        double target = held ? Math.max(30, savedFov * ZOOM_FACTOR) : savedFov;
-        current += (target - current) * SPEED;
+        double target = held ? Math.max(30, savedFov * Settings.d.zoomFactor) : savedFov;
+        current += (target - current) * Settings.d.zoomSpeed;
         mc.options.fov().set((int) Math.round(current));
 
         if (!held && Math.abs(current - savedFov) < 0.5) {

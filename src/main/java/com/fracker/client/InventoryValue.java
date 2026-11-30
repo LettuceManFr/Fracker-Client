@@ -56,6 +56,20 @@ public final class InventoryValue {
         }
     }
 
+    /** Total value of the player's own inventory from known prices. */
+    static double inventoryTotal(Minecraft mc) {
+        double v = 0;
+        if (mc.player == null) return 0;
+        for (Slot slot : mc.player.inventoryMenu.slots) {
+            if (slot.container != mc.player.getInventory()) continue;
+            ItemStack stack = slot.getItem();
+            if (stack.isEmpty()) continue;
+            Double p = PriceBook.priceOf(stack);
+            if (p != null) v += p * stack.getCount();
+        }
+        return v;
+    }
+
     private static void report(Minecraft mc) {
         AbstractContainerMenu menu = mc.player.containerMenu;
         Totals inv = new Totals();

@@ -32,7 +32,7 @@ public final class PriceBook {
 
     static class Observation { long time; double price; }
     static class ItemEntry {
-        String id; String name; double price; long updated;
+        String id; String name; double price; long updated; boolean favorite;
         List<Observation> history = new ArrayList<>();
     }
     static class BookFile { Map<String, ItemEntry> items = new LinkedHashMap<>(); }
@@ -104,6 +104,44 @@ public final class PriceBook {
             entry.updated = o.time;
             dirty = true;
         }
+    }
+
+    // ---- helpers used by the screens ----
+    static List<ItemEntry> entries() {
+        return new ArrayList<>(book.items.values());
+    }
+
+    /** Percent change between the last two different prices we saw, or null if we only saw one. */
+    static Double changePct(ItemEntry e) {
+        int n = e.history.size();
+        if (n < 2) return null;
+        double prev = e.history.get(n - 2).price;
+        if (prev == 0) return null;
+        return (e.price - prev) / prev * 100.0;
+    }
+
+    static double average(ItemEntry e) {
+        if (e.history.isEmpty()) return e.price;
+        double sum = 0;
+        for (Observation o : e.history) sum += o.price;
+        return sum / e.history.size();
+    }
+
+    static double min(ItemEntry e) {
+        double m = e.price;
+        for (Observation o : e.history) m = Math.min(m, o.price);
+        return m;
+    }
+
+    static double max(ItemEntry e) {
+        double m = e.price;
+        for (Observation o : e.history) m = Math.max(m, o.price);
+        return m;
+    }
+
+    static void toggleFavorite(ItemEntry e) {
+        e.favorite = !e.favorite;
+        dirty = true;
     }
 
     /** Saves the file a few seconds after something changed. */
