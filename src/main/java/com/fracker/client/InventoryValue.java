@@ -57,7 +57,18 @@ public final class InventoryValue {
     }
 
     /** Total value of the player's own inventory from known prices. */
+    private static double cachedTotal;
+    private static long cachedAt;
+
     static double inventoryTotal(Minecraft mc) {
+        long now = System.currentTimeMillis();
+        if (now - cachedAt < 500) return cachedTotal; // recompute at most twice a second
+        cachedAt = now;
+        cachedTotal = computeTotal(mc);
+        return cachedTotal;
+    }
+
+    private static double computeTotal(Minecraft mc) {
         double v = 0;
         if (mc.player == null) return 0;
         for (Slot slot : mc.player.inventoryMenu.slots) {

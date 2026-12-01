@@ -66,6 +66,7 @@ public class HudEditorScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+        Ui.frame();
         hits.clear();
         g.fill(0, 0, this.width, this.height, Ui.argb(0x0E0F12, 0.45f));
 
@@ -148,8 +149,16 @@ public class HudEditorScreen extends Screen {
             note(Hud.importLayout() ? "Imported hud-import.json" : "Put hud-import.json in config/fracker");
         });
         button(g, mx, my, bx + bw - 54, y2, 46, 14, "Done", true, this::onClose);
+        int sx = x2 + 164;
+        if ("minimap".equals(selected)) {
+            button(g, mx, my, sx, y2, 62, 14, Settings.d.minimapCoords ? "Coords: On" : "Coords: Off", Settings.d.minimapCoords, () -> {
+                Settings.d.minimapCoords = !Settings.d.minimapCoords;
+                Settings.save();
+            });
+            sx += 68;
+        }
         if (System.currentTimeMillis() - statusAt < 3500 && !status.isEmpty()) {
-            g.text(this.font, status, x2 + 164, y2 + 3, Ui.argb(Ui.GOLD, 1f), false);
+            g.text(this.font, status, sx, y2 + 3, Ui.argb(Ui.GOLD, 1f), false);
         }
     }
 

@@ -25,20 +25,27 @@ import java.util.regex.Pattern;
  * and saves every price to config/fracker/prices.json with a timestamp and price history.
  */
 public final class PriceBook {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = new GsonBuilder().create(); // compact: the file can get big
     private static final Pattern WORTH =
             Pattern.compile("Worth:\\s*\\$([0-9,]+(?:\\.[0-9]+)?)", Pattern.CASE_INSENSITIVE);
-    private static final int MAX_HISTORY = 200;
+    private static final int MAX_HISTORY = 120;
 
     static class Observation { long time; double price; }
     static class ItemEntry {
         String id; String name; double price; long updated; boolean favorite;
+        // text caches for the menus (not saved)
+        transient String priceText; transient double priceTextFor = Double.NaN;
+        transient String pctText; transient int pctVersion = -1;
         List<Observation> history = new ArrayList<>();
     }
     static class BookFile { Map<String, ItemEntry> items = new LinkedHashMap<>(); }
 
     private static BookFile book = new BookFile();
     private static boolean dirty;
+    /** Goes up whenever any price changes, so menus know when to rebuild their lists. */
+    static int version;
+    private static List<ItemEntry> cache = new ArrayList<>();
+    private static int cacheVersion = -1;
     private static int ticks;
     private static Path path;
 
@@ -103,12 +110,18 @@ public final class PriceBook {
             entry.price = price;
             entry.updated = o.time;
             dirty = true;
+            version++;
         }
     }
 
     // ---- helpers used by the screens ----
+    /** Read-only list of all items (cached until a price changes). Do not modify it. */
     static List<ItemEntry> entries() {
-        return new ArrayList<>(book.items.values());
+        if (cacheVersion != version) {
+            cache = new ArrayList<>(book.items.values());
+            cacheVersion = version;
+        }
+        return cache;
     }
 
     /** Percent change between the last two different prices we saw, or null if we only saw one. */
@@ -142,11 +155,12 @@ public final class PriceBook {
     static void toggleFavorite(ItemEntry e) {
         e.favorite = !e.favorite;
         dirty = true;
+        version++;
     }
 
     /** Saves the file a few seconds after something changed. */
     public static void tick() {
-        if (!dirty || ++ticks < 100) return;
+        if (!dirty || ++ticks < 600) return; // at most every 30 seconds
         ticks = 0;
         dirty = false;
         save();
@@ -163,12 +177,22 @@ public final class PriceBook {
         }
     }
 
-    private static void save() {
+    /** Writes the file on a background thread so the game never stutters. */
+    static void save() {
+        final String json;
         try {
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, GSON.toJson(book));
-        } catch (IOException e) {
+            json = GSON.toJson(book);
+        } catch (RuntimeException e) {
             FrackerClient.LOGGER.error("Could not save prices.json", e);
+            return;
         }
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                Files.createDirectories(path.getParent());
+                Files.writeString(path, json);
+            } catch (IOException e) {
+                FrackerClient.LOGGER.error("Could not save prices.json", e);
+            }
+        });
     }
 }

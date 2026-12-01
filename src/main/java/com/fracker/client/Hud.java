@@ -6,18 +6,16 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,8 +44,6 @@ public final class Hud {
     static final String[] NAMES = {"FPS", "CPS", "Ping", "Coordinates", "Armor + durability", "Potion effects",
             "Keystrokes", "Minimap", "Waypoints", "Speed", "Clock", "Memory", "Combo counter"};
     static final int[] PALETTE = {0xF2F2F5, 0x8875F5, 0x4CC38A, 0xD0646E, 0xE8C15A, 0x4DA6FF, 0xFF9F43, 0xF368E0};
-    private static final int N = 44; // minimap cells per side
-
     static Map<String, El> els = new LinkedHashMap<>();
 
     private static final ArrayDeque<Long> lmb = new ArrayDeque<>();
@@ -59,9 +55,6 @@ public final class Hud {
     static long comboAt;
     private static double lastX, lastZ, speed;
     private static boolean haveLast;
-
-    private static final int[] mm = new int[N * N];
-    private static int mmCx, mmCz, mmBpc = 2, mmTicks;
 
     private Hud() {}
 
@@ -169,34 +162,7 @@ public final class Hud {
         lastZ = pz;
         haveLast = true;
         El m = els.get("minimap");
-        if (m == null || !m.enabled) return;
-        if (++mmTicks < 10) return;
-        mmTicks = 0;
-        int bpc = Math.max(1, Settings.d.minimapBpc);
-        mmBpc = bpc;
-        int cxp = (int) Math.floor(mc.player.getX());
-        int czp = (int) Math.floor(mc.player.getZ());
-        mmCx = cxp;
-        mmCz = czp;
-        for (int j = 0; j < N; j++) {
-            for (int i = 0; i < N; i++) {
-                int x = cxp + (i - N / 2) * bpc;
-                int z = czp + (j - N / 2) * bpc;
-                int color = 0;
-                try {
-                    if (mc.level.hasChunk(x >> 4, z >> 4)) {
-                        int y = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
-                        BlockPos pos = new BlockPos(x, y, z);
-                        BlockState st = mc.level.getBlockState(pos);
-                        color = st.getMapColor(mc.level, pos).col;
-                        if (color == 0) color = 0x101010;
-                    }
-                } catch (RuntimeException e) {
-                    color = 0;
-                }
-                mm[j * N + i] = color;
-            }
-        }
+        if (m != null && m.enabled) Minimap.tick(mc);
     }
 
     // ------------------------------------------------------------ rendering
@@ -224,11 +190,14 @@ public final class Hud {
         g.pose().translate((float) el.x, (float) el.y);
         g.pose().scale(el.scale, el.scale);
         Ui.hudScale = el.scale;
+        boolean prevFast = Ui.fast;
+        Ui.fast = !Settings.d.crispHud;
         int[] size;
         try {
             size = content(g, mc, id, el, editing);
         } finally {
             Ui.hudScale = 1f;
+            Ui.fast = prevFast;
         }
         g.pose().popMatrix();
         el.w = size[0];
@@ -270,17 +239,46 @@ public final class Hud {
         return q.size();
     }
 
-    private static int[] textBox(GuiGraphicsExtractor g, Font font, El el, List<String> lines) {
-        if (lines.isEmpty()) return new int[]{0, 0};
+    // ------------------------------------------------------------ cached text boxes
+    // Text that only changes a few times a second is rebuilt only that often, not every frame.
+
+    private static final class Txt {
+        long at = -1;
+        List<String> lines = List.of();
+        int w, h;
+    }
+
+    private static final Map<String, Txt> TXT = new HashMap<>();
+
+    private static Txt tx(String id) {
+        return TXT.computeIfAbsent(id, k -> new Txt());
+    }
+
+    private static boolean stale(Txt c, long ms, boolean editing) {
+        long now = System.currentTimeMillis();
+        if (editing || c.at < 0 || now - c.at >= ms) {
+            c.at = now;
+            return true;
+        }
+        return false;
+    }
+
+    private static void set(Txt c, Font font, List<String> lines) {
+        c.lines = lines;
         int w = 0;
         for (String s : lines) w = Math.max(w, font.width(s));
-        w += 8;
-        int h = lines.size() * 10 + 4;
-        Ui.panel(g, 0, 0, w, h, 4.5f, Ui.argb(0x15161B, el.opacity * 0.62f), Ui.argb(0xFFFFFF, el.opacity * 0.06f), 0.5f);
-        for (int i = 0; i < lines.size(); i++) {
-            g.text(font, lines.get(i), 4, 3 + i * 10, Ui.argb(el.color, Math.max(0.25f, el.opacity)), false);
+        c.w = lines.isEmpty() ? 0 : w + 8;
+        c.h = lines.isEmpty() ? 0 : lines.size() * 10 + 4;
+    }
+
+    private static int[] drawBox(GuiGraphicsExtractor g, Font font, El el, Txt c) {
+        if (c.lines.isEmpty()) return new int[]{0, 0};
+        Ui.panel(g, 0, 0, c.w, c.h, 4.5f, Ui.argb(0x15161B, el.opacity * 0.62f), Ui.argb(0xFFFFFF, el.opacity * 0.06f), 0.5f);
+        int col = Ui.argb(el.color, Math.max(0.25f, el.opacity));
+        for (int i = 0; i < c.lines.size(); i++) {
+            g.text(font, c.lines.get(i), 4, 3 + i * 10, col, false);
         }
-        return new int[]{w, h};
+        return new int[]{c.w, c.h};
     }
 
     private static String durability(ItemStack s) {
@@ -293,79 +291,104 @@ public final class Hud {
     private static int[] content(GuiGraphicsExtractor g, Minecraft mc, String id, El el, boolean editing) {
         Font font = mc.font;
         boolean live = mc.player != null && mc.level != null;
+        Txt c = tx(id);
         switch (id) {
             case "fps":
-                return textBox(g, font, el, List.of("FPS: " + mc.getFps()));
+                if (stale(c, 250, editing)) set(c, font, List.of("FPS: " + mc.getFps()));
+                return drawBox(g, font, el, c);
             case "cps":
-                return textBox(g, font, el, List.of("CPS: " + cps(lmb) + " | " + cps(rmb)));
-            case "ping": {
-                String p = "-";
-                if (live) {
-                    var info = mc.player.connection.getPlayerInfo(mc.player.getUUID());
-                    if (info != null) p = info.getLatency() + "ms";
-                }
-                return textBox(g, font, el, List.of("Ping: " + p));
-            }
-            case "coords": {
-                if (!live) return textBox(g, font, el, List.of("XYZ: 0 64 0", "Facing: north"));
-                List<String> l = new ArrayList<>();
-                l.add(String.format("XYZ: %d %d %d", (int) Math.floor(mc.player.getX()),
-                        (int) Math.floor(mc.player.getY()), (int) Math.floor(mc.player.getZ())));
-                l.add("Facing: " + mc.player.getDirection());
-                return textBox(g, font, el, l);
-            }
-            case "armor": {
-                List<String> l = new ArrayList<>();
-                if (live) {
-                    EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
-                    for (EquipmentSlot s : slots) {
-                        String d = durability(mc.player.getItemBySlot(s));
-                        if (d != null) l.add(d);
+                if (stale(c, 60, editing)) set(c, font, List.of("CPS: " + cps(lmb) + " | " + cps(rmb)));
+                return drawBox(g, font, el, c);
+            case "ping":
+                if (stale(c, 1000, editing)) {
+                    String p = "-";
+                    if (live) {
+                        var info = mc.player.connection.getPlayerInfo(mc.player.getUUID());
+                        if (info != null) p = info.getLatency() + "ms";
                     }
-                    String hand = durability(mc.player.getMainHandItem());
-                    if (hand != null) l.add("Hand: " + hand);
+                    set(c, font, List.of("Ping: " + p));
                 }
-                if (l.isEmpty() && editing) l.add("Armor + durability");
-                return textBox(g, font, el, l);
-            }
-            case "effects": {
-                List<String> l = new ArrayList<>();
-                if (live) {
-                    for (MobEffectInstance e : mc.player.getActiveEffects()) {
-                        int sec = Math.max(0, e.getDuration() / 20);
-                        l.add(e.getEffect().value().getDisplayName().getString() + " " + (e.getAmplifier() + 1)
-                                + "  " + (e.getDuration() < 0 ? "inf" : sec / 60 + ":" + String.format("%02d", sec % 60)));
+                return drawBox(g, font, el, c);
+            case "coords":
+                if (stale(c, 50, editing)) {
+                    if (!live) {
+                        set(c, font, List.of("XYZ: 0 64 0", "Facing: north"));
+                    } else {
+                        set(c, font, List.of("XYZ: " + (int) Math.floor(mc.player.getX()) + " "
+                                + (int) Math.floor(mc.player.getY()) + " " + (int) Math.floor(mc.player.getZ()),
+                                "Facing: " + mc.player.getDirection()));
                     }
                 }
-                if (l.isEmpty() && editing) l.add("Potion effects");
-                return textBox(g, font, el, l);
-            }
+                return drawBox(g, font, el, c);
+            case "armor":
+                if (stale(c, 500, editing)) {
+                    List<String> l = new ArrayList<>();
+                    if (live) {
+                        EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+                        for (EquipmentSlot s : slots) {
+                            String d = durability(mc.player.getItemBySlot(s));
+                            if (d != null) l.add(d);
+                        }
+                        String hand = durability(mc.player.getMainHandItem());
+                        if (hand != null) l.add("Hand: " + hand);
+                    }
+                    if (l.isEmpty() && editing) l.add("Armor + durability");
+                    set(c, font, l);
+                }
+                return drawBox(g, font, el, c);
+            case "effects":
+                if (stale(c, 250, editing)) {
+                    List<String> l = new ArrayList<>();
+                    if (live) {
+                        for (MobEffectInstance e : mc.player.getActiveEffects()) {
+                            int sec = Math.max(0, e.getDuration() / 20);
+                            l.add(e.getEffect().value().getDisplayName().getString() + " " + (e.getAmplifier() + 1)
+                                    + "  " + (e.getDuration() < 0 ? "inf" : sec / 60 + ":" + (sec % 60 < 10 ? "0" : "") + sec % 60));
+                        }
+                    }
+                    if (l.isEmpty() && editing) l.add("Potion effects");
+                    set(c, font, l);
+                }
+                return drawBox(g, font, el, c);
             case "speed":
-                return textBox(g, font, el, List.of(String.format(java.util.Locale.US, "Speed: %.1f b/s", live ? speed : 0.0)));
+                if (stale(c, 100, editing)) {
+                    set(c, font, List.of(String.format(java.util.Locale.US, "Speed: %.1f b/s", live ? speed : 0.0)));
+                }
+                return drawBox(g, font, el, c);
             case "clock":
-                return textBox(g, font, el, List.of(java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))));
-            case "memory": {
-                Runtime rt = Runtime.getRuntime();
-                long used = (rt.totalMemory() - rt.freeMemory()) / 1048576L;
-                long max = rt.maxMemory() / 1048576L;
-                return textBox(g, font, el, List.of("Mem: " + used + "/" + max + " MB"));
-            }
-            case "combo": {
-                boolean active = System.currentTimeMillis() - comboAt < 2500;
-                int shown = active ? combo : 0;
-                return textBox(g, font, el, List.of("Combo: " + shown + "  (best " + bestCombo + ")"));
-            }
-            case "waypoints": {
-                List<String> l = live ? Waypoints.nearestLines(mc, 5) : new ArrayList<>();
-                if (l.isEmpty() && editing) l.add("Waypoints");
-                return textBox(g, font, el, l);
-            }
+                if (stale(c, 1000, editing)) {
+                    set(c, font, List.of(java.time.LocalTime.now().format(CLOCK)));
+                }
+                return drawBox(g, font, el, c);
+            case "memory":
+                if (stale(c, 1000, editing)) {
+                    Runtime rt = Runtime.getRuntime();
+                    long used = (rt.totalMemory() - rt.freeMemory()) / 1048576L;
+                    long max = rt.maxMemory() / 1048576L;
+                    set(c, font, List.of("Mem: " + used + "/" + max + " MB"));
+                }
+                return drawBox(g, font, el, c);
+            case "combo":
+                if (stale(c, 60, editing)) {
+                    boolean active = System.currentTimeMillis() - comboAt < 2500;
+                    set(c, font, List.of("Combo: " + (active ? combo : 0) + "  (best " + bestCombo + ")"));
+                }
+                return drawBox(g, font, el, c);
+            case "waypoints":
+                if (stale(c, 250, editing)) {
+                    List<String> l = live ? Waypoints.nearestLines(mc, 5) : new ArrayList<>();
+                    if (l.isEmpty() && editing) l.add("Waypoints");
+                    set(c, font, l);
+                }
+                return drawBox(g, font, el, c);
             case "keys":
                 return keys(g, mc, font, el, live);
             default:
-                return minimap(g, mc, font, el, live);
+                return Minimap.draw(g, mc, font, el, live);
         }
     }
+
+    private static final java.time.format.DateTimeFormatter CLOCK = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
 
     private static void keyBox(GuiGraphicsExtractor g, Font font, El el, String label, int x, int y, int w, int h, boolean down) {
         Ui.rrect(g, x, y, w, h, 3, down ? Ui.argb(Ui.PURPLE, Math.max(0.5f, el.opacity)) : Ui.argb(0x000000, el.opacity * 0.45f));
@@ -382,57 +405,5 @@ public final class Hud {
         keyBox(g, font, el, "L " + cps(lmb), 0, 54, 28, 16, live && o.keyAttack.isDown());
         keyBox(g, font, el, "R " + cps(rmb), 30, 54, 28, 16, live && o.keyUse.isDown());
         return new int[]{58, 70};
-    }
-
-    private static int[] minimap(GuiGraphicsExtractor g, Minecraft mc, Font font, El el, boolean live) {
-        int cell = 2;
-        int size = N * cell;
-        int total = size + 4;
-        Ui.panel(g, 0, 0, total, total + 12, 6, Ui.argb(0x15161B, el.opacity * 0.75f), Ui.argb(0xFFFFFF, el.opacity * 0.08f), 0.5f);
-        int ox = 2;
-        int oy = 2;
-        for (int j = 0; j < N; j++) {
-            for (int i = 0; i < N; i++) {
-                int c = mm[j * N + i];
-                if (c == 0) continue;
-                g.fill(ox + i * cell, oy + j * cell, ox + (i + 1) * cell, oy + (j + 1) * cell,
-                        Ui.argb(c, Math.max(0.4f, el.opacity)));
-            }
-        }
-        String coords = "-";
-        if (live) {
-            double px = mc.player.getX();
-            double pz = mc.player.getZ();
-            double half = size / 2.0;
-            // waypoint markers (clamped to the edge)
-            String dim = Waypoints.dimKey(mc);
-            for (Waypoints.WP w : Waypoints.list) {
-                if (!w.enabled || !dim.equals(w.dim)) continue;
-                double rx = (w.x - px) / mmBpc * cell;
-                double rz = (w.z - pz) / mmBpc * cell;
-                double len = Math.sqrt(rx * rx + rz * rz);
-                double lim = half - 4;
-                if (len > lim && len > 0) {
-                    rx = rx / len * lim;
-                    rz = rz / len * lim;
-                }
-                int mx = (int) (ox + half + rx);
-                int my = (int) (oy + half + rz);
-                Ui.circle(g, mx, my, 2.6f, Ui.argb(w.color, 1f));
-            }
-            // player marker + facing direction
-            double rx = (px - mmCx) / mmBpc * cell;
-            double rz = (pz - mmCz) / mmBpc * cell;
-            int pxm = (int) (ox + half + rx);
-            int pzm = (int) (oy + half + rz);
-            Ui.circle(g, pxm, pzm, 2.6f, Ui.argb(0xFFFFFF, 1f));
-            double yaw = Math.toRadians(mc.player.getYRot());
-            int fx = pxm + (int) Math.round(-Math.sin(yaw) * 6);
-            int fz = pzm + (int) Math.round(Math.cos(yaw) * 6);
-            Ui.circle(g, fx, fz, 1.6f, Ui.argb(Ui.PURPLE, 1f));
-            coords = (int) Math.floor(px) + " " + (int) Math.floor(mc.player.getY()) + " " + (int) Math.floor(pz);
-        }
-        g.text(font, coords, 3, total + 2, Ui.argb(el.color, Math.max(0.3f, el.opacity)), false);
-        return new int[]{total, total + 12};
     }
 }

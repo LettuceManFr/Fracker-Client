@@ -47,6 +47,7 @@ public class FrackerClient implements ClientModInitializer {
             InventoryValue.tick(client);
             Hud.tick(client);
             ChatTweaks.tick(client);
+            MenuMusic.tick(client);
             while (openKey.consumeClick()) {
                 if (client.gui.screen() == null) client.gui.setScreen(new FrackerScreen(Settings.d.lastTab, null));
             }

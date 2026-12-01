@@ -60,6 +60,22 @@ final class Icons {
         Ui.line(g, x + 10.5f, y + 1.5f, x + 1.5f, y + 10.5f, 1.4f, c);
     }
 
+    static void speaker(GuiGraphicsExtractor g, int x, int y, int c, int bg) {
+        Ui.rrect(g, x + 0.6f, y + 4.2f, 2.8f, 3.6f, 0.8f, c);
+        Ui.rrect(g, x + 3f, y + 2.2f, 2.8f, 7.6f, 1f, c);
+        Ui.line(g, x + 7.6f, y + 3.6f, x + 9f, y + 6f, 1.1f, c);
+        Ui.line(g, x + 9f, y + 6f, x + 7.6f, y + 8.4f, 1.1f, c);
+        Ui.line(g, x + 9.2f, y + 1.8f, x + 11.2f, y + 6f, 1.1f, c);
+        Ui.line(g, x + 11.2f, y + 6f, x + 9.2f, y + 10.2f, 1.1f, c);
+    }
+
+    static void speakerOff(GuiGraphicsExtractor g, int x, int y, int c, int bg) {
+        Ui.rrect(g, x + 0.6f, y + 4.2f, 2.8f, 3.6f, 0.8f, c);
+        Ui.rrect(g, x + 3f, y + 2.2f, 2.8f, 7.6f, 1f, c);
+        Ui.line(g, x + 7.4f, y + 3.4f, x + 11.4f, y + 8.6f, 1.2f, c);
+        Ui.line(g, x + 11.4f, y + 3.4f, x + 7.4f, y + 8.6f, 1.2f, c);
+    }
+
     static void minus(GuiGraphicsExtractor g, int x, int y, int c, int bg) {
         Ui.line(g, x + 1.5f, y + 6f, x + 10.5f, y + 6f, 1.4f, c);
     }

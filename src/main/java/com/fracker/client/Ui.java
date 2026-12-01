@@ -83,6 +83,7 @@ final class Ui {
         int X = Math.round(x * k), Y = Math.round(y * k);
         int W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
         int R = Math.round(Math.min(r * k, Math.min(W, H) / 2f));
+        if (fast) R = Math.min(R, fastCorner);
         push(g, k);
         shape(g, X, Y, W, H, R, color);
         pop(g);
@@ -94,6 +95,16 @@ final class Ui {
             return;
         }
         g.fill(X, Y + R, X + W, Y + H - R, color);
+        if (fast) {
+            // cheap corners: two fills per row, no anti-aliasing
+            for (int i = 0; i < R; i++) {
+                double dy = R - i - 0.5;
+                int inset = R - (int) Math.round(Math.sqrt(Math.max(0, (double) R * R - dy * dy)));
+                g.fill(X + inset, Y + i, X + W - inset, Y + i + 1, color);
+                g.fill(X + inset, Y + H - 1 - i, X + W - inset, Y + H - i, color);
+            }
+            return;
+        }
         for (int i = 0; i < R; i++) {
             double dy = R - i - 0.5;
             double xo = R - Math.sqrt(Math.max(0, (double) R * R - dy * dy));
@@ -116,6 +127,10 @@ final class Ui {
 
     /** Very large soft shapes (background swooshes): cheap, not anti-aliased, meant for faint colors. */
     static void blob(GuiGraphicsExtractor g, float x, float y, float w, float h, float r, int color) {
+        blob(g, x, y, w, h, r, color, 36);
+    }
+
+    static void blob(GuiGraphicsExtractor g, float x, float y, float w, float h, float r, int color, int steps) {
         if ((color >>> 24) == 0 || w <= 0 || h <= 0) return;
         float k = k(g);
         int X = Math.round(x * k), Y = Math.round(y * k);
@@ -123,7 +138,7 @@ final class Ui {
         int R = Math.round(Math.min(r * k, Math.min(W, H) / 2f));
         push(g, k);
         g.fill(X, Y + R, X + W, Y + H - R, color);
-        int n = Math.max(4, Math.min(72, R / 3));
+        int n = Math.max(4, Math.min(steps, R / 3));
         for (int j = 0; j < n; j++) {
             double t0 = Math.PI / 2 * j / n, t1 = Math.PI / 2 * (j + 1) / n, tm = (t0 + t1) / 2;
             int y0 = (int) Math.round(R * (1 - Math.cos(t0)));
@@ -148,9 +163,19 @@ final class Ui {
 
     /** Soft drop shadow made of a few translucent layers. */
     static void shadow(GuiGraphicsExtractor g, float x, float y, float w, float h, float r, float spread, float alpha) {
-        for (int i = 5; i >= 1; i--) {
-            float e = spread * i / 5f;
-            rrect(g, x - e, y - e + spread * 0.35f, w + 2 * e, h + 2 * e, r + e, argb(0x000000, alpha * 0.20f / i * 1.3f));
+        if (fast || !Settings.d.uiShadows) return;
+        // drawn with the cheap corner path (shadows are blurry anyway)
+        int prevCorner = fastCorner;
+        fast = true;
+        fastCorner = 10;
+        try {
+            for (int i = 4; i >= 1; i--) {
+                float e = spread * i / 4f;
+                rrect(g, x - e, y - e + spread * 0.35f, w + 2 * e, h + 2 * e, r + e, argb(0x000000, alpha * 0.26f / i));
+            }
+        } finally {
+            fast = false;
+            fastCorner = prevCorner;
         }
     }
 
@@ -262,6 +287,168 @@ final class Ui {
         pop(g);
     }
 
+
+    // ------------------------------------------------------------ quality / timing / animation helpers
+
+    /** Cheap shapes (no anti-aliasing, tiny corners). The HUD uses this so it costs almost nothing per frame. */
+    static boolean fast;
+    private static int fastCorner = 3;
+
+    /** Seconds since the previous menu frame (so animations run at the same speed at any FPS). */
+    static float dt = 0.016f;
+    private static long lastNs;
+    private static final long T0 = System.nanoTime();
+
+    static float time() {
+        return (System.nanoTime() - T0) / 1_000_000_000f;
+    }
+
+    /** Call once at the start of every menu frame. */
+    static void frame() {
+        long now = System.nanoTime();
+        dt = lastNs == 0 ? 0.016f : Math.min(0.05f, (now - lastNs) / 1_000_000_000f);
+        lastNs = now;
+        fast = !Settings.d.smoothShapes;
+    }
+
+    /** Moves cur toward target smoothly; speed is "per second" (higher = snappier). */
+    static float approach(float cur, float target, float speed) {
+        if (!Settings.d.animations) return target;
+        return cur + (target - cur) * (1f - (float) Math.exp(-speed * dt));
+    }
+
+    /** Small spring for bouncy effects. state = {position, velocity}. */
+    static float spring(float[] state, float target, float stiffness, float damping) {
+        if (!Settings.d.animations) {
+            state[0] = target;
+            state[1] = 0f;
+            return target;
+        }
+        int steps = Math.max(1, Math.min(6, (int) Math.ceil(dt / 0.008f)));
+        float h = dt / steps;
+        for (int i = 0; i < steps; i++) {
+            float acc = (target - state[0]) * stiffness - state[1] * damping;
+            state[1] += acc * h;
+            state[0] += state[1] * h;
+        }
+        return state[0];
+    }
+
+    /** Real screen pixels per GUI unit (for code that draws its own pixel-exact things). */
+    static float pixelScale(GuiGraphicsExtractor g) {
+        return k(g);
+    }
+
+    static void beginPixels(GuiGraphicsExtractor g, float k) {
+        push(g, k);
+    }
+
+    static void endPixels(GuiGraphicsExtractor g) {
+        pop(g);
+    }
+
+    private static int gc(int light, int dark, float t, float alpha) {
+        return argb(lerp(light, dark, t), alpha);
+    }
+
+    /**
+     * Rounded panel filled with a diagonal gradient (light at the top-left, dark at the bottom-right)
+     * and a thin border. Built from a small grid of fills, so it stays cheap.
+     */
+    static void gradPanel(GuiGraphicsExtractor g, float x, float y, float w, float h, float r,
+                          int light, int dark, float alpha, int border, float bw) {
+        if (alpha <= 0f) return;
+        if ((border >>> 24) != 0) rrect(g, x, y, w, h, r, border);
+        x += bw;
+        y += bw;
+        w -= 2 * bw;
+        h -= 2 * bw;
+        r = Math.max(0f, r - bw);
+        if (w <= 0 || h <= 0) return;
+        float k = k(g);
+        int X = Math.round(x * k), Y = Math.round(y * k);
+        int W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+        int R = Math.round(Math.min(r * k, Math.min(W, H) / 2f));
+        if (fast) R = Math.min(R, 3);
+        int colW = Math.max(1, (int) (22 * k));
+        int cols = Math.max(1, Math.min(8, W / colW));
+        int bodyH = H - 2 * R;
+        int bands = Math.max(1, Math.min(30, bodyH / Math.max(2, (int) (3 * k))));
+        if (fast) {
+            bands = Math.max(1, Math.min(4, bands));
+            cols = 1;
+        }
+        push(g, k);
+        if (bodyH > 0) {
+            for (int b = 0; b < bands; b++) {
+                int y1 = Y + R + bodyH * b / bands;
+                int y2 = Y + R + bodyH * (b + 1) / bands;
+                float ty = ((y1 + y2) / 2f - Y) / H;
+                for (int c = 0; c < cols; c++) {
+                    int x1 = X + W * c / cols;
+                    int x2 = X + W * (c + 1) / cols;
+                    float tx = ((x1 + x2) / 2f - X) / W;
+                    g.fill(x1, y1, x2, y2, gc(light, dark, 0.7f * ty + 0.3f * tx, alpha));
+                }
+            }
+        }
+        for (int i = 0; i < R; i++) {
+            double dy = R - i - 0.5;
+            int inset = R - (int) Math.round(Math.sqrt(Math.max(0, (double) R * R - dy * dy)));
+            int xl = X + inset, xr = X + W - inset, xm = (xl + xr) / 2;
+            int ya = Y + i, yb = Y + H - 1 - i;
+            float ta = (i + 0.5f) / H, tb = (H - 1 - i + 0.5f) / H;
+            g.fill(xl, ya, xm, ya + 1, gc(light, dark, 0.7f * ta + 0.3f * (((xl + xm) / 2f - X) / W), alpha));
+            g.fill(xm, ya, xr, ya + 1, gc(light, dark, 0.7f * ta + 0.3f * (((xm + xr) / 2f - X) / W), alpha));
+            g.fill(xl, yb, xm, yb + 1, gc(light, dark, 0.7f * tb + 0.3f * (((xl + xm) / 2f - X) / W), alpha));
+            g.fill(xm, yb, xr, yb + 1, gc(light, dark, 0.7f * tb + 0.3f * (((xm + xr) / 2f - X) / W), alpha));
+        }
+        pop(g);
+    }
+
+    /** Soft light band sweeping across a pill (phase 0..1). Stays clear of the rounded ends. */
+    static void sheen(GuiGraphicsExtractor g, float x, float y, float w, float h, float phase, float alpha) {
+        float inset = h * 0.5f;
+        float ax = x + inset, bx = x + w - inset;
+        if (bx - ax < 8) return;
+        float bw = (bx - ax) * 0.38f;
+        float start = ax - bw + ((bx - ax) + bw) * phase;
+        int n = 6;
+        for (int i = 0; i < n; i++) {
+            float t = (i + 0.5f) / n;
+            float prof = 1f - Math.abs(t * 2f - 1f);
+            float x1 = Math.max(start + bw * i / n, ax);
+            float x2 = Math.min(start + bw * (i + 1) / n, bx);
+            if (x2 <= x1) continue;
+            g.fill(Math.round(x1), Math.round(y + 1), Math.round(x2), Math.round(y + h - 1), argb(0xFFFFFF, alpha * prof));
+        }
+    }
+
+    /** Drifting soft color glows used behind the menus (cheap: a few big translucent blobs). */
+    static void aurora(GuiGraphicsExtractor g, float x, float y, float w, float h, float alpha, float radScale, float parX, float parY) {
+        if (!Settings.d.smoothShapes) return; // max-FPS mode: skip the glow
+        float t = Settings.d.animations ? time() : 0f;
+        float m = Math.min(w, h);
+        float[][] blobs = {
+                {0.28f, 0.22f, 0.46f, 0x8875F5, 0.085f, 0.11f, 0.13f},
+                {0.74f, 0.70f, 0.40f, 0x4D7BFF, 0.060f, 0.09f, 0.10f},
+                {0.60f, 0.15f, 0.30f, 0xC06BFF, 0.050f, 0.13f, 0.08f}};
+        for (int i = 0; i < blobs.length; i++) {
+            float[] b = blobs[i];
+            float rad = m * b[2] * radScale;
+            float cx = x + w * (b[0] + 0.10f * (float) Math.sin(t * b[5] * 6.28f + i * 2f)) + parX * (i + 1) * 2f;
+            float cy = y + h * (b[1] + 0.10f * (float) Math.cos(t * b[6] * 6.28f + i)) + parY * (i + 1) * 2f;
+            // keep every glow fully inside the area so it never spills past rounded edges
+            cx = Math.max(x + rad, Math.min(x + w - rad, cx));
+            cy = Math.max(y + rad, Math.min(y + h - rad, cy));
+            int rgb = (int) b[3];
+            for (int layer = 0; layer < 2; layer++) {
+                float rr = rad * (1f - layer * 0.34f);
+                blob(g, cx - rr, cy - rr, rr * 2f, rr * 2f, rr, argb(rgb, b[4] * alpha * (0.55f + layer * 0.55f)), 18);
+            }
+        }
+    }
+
     // ------------------------------------------------------------ text
 
     /** Big bold-italic wordmark with a soft glow. Anchored at its horizontal center. */
@@ -275,6 +462,22 @@ final class Ui {
             g.pose().scale(scale, scale);
             g.text(font, c, -w / 2, 0, pass == 0 ? argb(PURPLE, 0.35f * alpha) : argb(0xF4F3FA, alpha), false);
             g.pose().popMatrix();
+        }
+        // shimmer: a bright band sweeps across the letters every few seconds
+        if (Settings.d.animations) {
+            float ph = (time() % 5f) / 5f;
+            if (ph < 0.55f) {
+                float u = ph / 0.55f;
+                float bw = Math.max(6f, w * scale * 0.16f);
+                float bx = cx - w * scale / 2f - bw + (w * scale + 2 * bw) * u;
+                g.enableScissor(Math.round(bx), Math.round(y - 2), Math.round(bx + bw), Math.round(y + 12 * scale));
+                g.pose().pushMatrix();
+                g.pose().translate(cx, y);
+                g.pose().scale(scale, scale);
+                g.text(font, c, -w / 2, 0, argb(0xFFFFFF, alpha), false);
+                g.pose().popMatrix();
+                g.disableScissor();
+            }
         }
     }
 

@@ -29,6 +29,16 @@ public final class Settings {
         boolean chatMuteSystem = true;   // grey system/command messages
         boolean comboCounter = true;     // count hits for the combo HUD element
         int lastTab = 1;                 // tab the Fracker menu opens on
+        boolean minimapCoords = true;    // show the x y z line under the minimap
+        int minimapDetail = 3;           // 1 = 44 cells, 2 = 66, 3 = 88 (sharper map, a bit more work)
+        boolean minimapShading = true;   // slopes and water depth
+        boolean musicEnabled = true;     // main menu music
+        double musicVolume = 0.6;        // 0..1 (on top of Minecraft's own Music slider)
+        boolean animations = true;       // fancy menu animations
+        boolean smoothShapes = true;     // anti-aliased rounded shapes in menus (turn off for max FPS in menus)
+        boolean uiShadows = true;        // soft shadows in menus
+        boolean crispHud = false;        // anti-aliased shapes in the in-game HUD (slower)
+        java.util.Map<String, String> boostBackup = new java.util.LinkedHashMap<>(); // options before FPS boost
         List<String> splashes = new ArrayList<>(List.of(
                 "Play better.", "Check the price first!", "Lettuce be rich.", "Unseen SMP ready.", "Sell high, buy low."));
     }
