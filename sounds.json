@@ -1,0 +1,7 @@
+{
+  "menu_music": {
+    "sounds": [
+      { "name": "fracker:menu_music", "stream": true }
+    ]
+  }
+}
